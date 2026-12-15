@@ -72,7 +72,7 @@ ifndef::xrefstyle[:xrefstyle: short]
 |Sigmoid
 |latexmath:[\sigma(z) = \frac{1}{1 + e^{-z}}]
 |latexmath:[(0, 1)]
-|확률 해석이 직관적이나, latexmath:[\lvert z \rvert]가 크면 기울기가 0에 수렴(기울기 소실, Vanishing Gradient)
+|출력을 0~1로 압축해(교차 엔트로피로 학습·보정 시) 확률처럼 해석할 수 있으나, latexmath:[\lvert z \rvert]가 크면 기울기가 0에 수렴(기울기 소실, Vanishing Gradient)
 
 |Tanh
 |latexmath:[\tanh(z) = \frac{e^z - e^{-z}}{e^z + e^{-z}}]
@@ -554,7 +554,7 @@ Epoch 60 | Loss: 0.0110 | Acc: 99.67%
 
 * **표현 학습의 전환**: 수작업 특징(BoW) 대신 다층 퍼셉트론(MLP)은 비선형 활성화 함수(ReLU 등)를 통해 데이터로부터 계층적 특징과 결정 경계를 동시에 학습합니다.
 * **Softmax + Cross-Entropy**: 로짓에서 최댓값을 빼는 수치 안정화가 필수이며, 결합 미분은 latexmath:[\mathbf{p} - \mathbf{y}]로 매우 단순합니다.
-* **역전파와 검증**: 계산 그래프에서 연쇄 법칙을 역방향으로 적용해 모든 기울기를 latexmath:[O(1)] 패스로 구하며, 중앙 차분 수치 미분(상대 오차 latexmath:[< 10^{-7}])으로 구현 정확성을 반드시 검증합니다.
+* **역전파와 검증**: 계산 그래프에서 연쇄 법칙을 역방향으로 적용해 단 1회의 역전파 패스(순전파와 같은 차수의 계산 비용)로 모든 파라미터 기울기를 구하며, 중앙 차분 수치 미분(예: 상대 오차 latexmath:[< 10^{-5}])으로 구현 정확성을 검증합니다.
 * **안정적 학습**: 가중치는 0이 아닌 Xavier/He 초기화로 대칭성을 깨고, 미니배치 SGD와 모멘텀으로 빠르게 수렴시킵니다.
 
 ****

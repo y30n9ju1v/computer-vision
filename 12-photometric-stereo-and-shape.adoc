@@ -71,7 +71,9 @@ S = \begin{bmatrix} 1 & 0 & 1 \\ 0 & 1 & 1 \\ 0 & 0 & 1 \end{bmatrix}
 * **단위 법선**: latexmath:[\mathbf{n} = \frac{\mathbf{b}}{\rho} \approx [0.588,\ 0.196,\ 0.784\]^\top]
 ****
 
-실제 촬영에서는 노이즈와 그림자(Attached/Cast Shadow)를 이겨내기 위해 보통 latexmath:[K \ge 4]장의 영상을 촬영하고 선형 최소제곱법(Least Squares)으로 풉니다.
+실제 촬영에서는 노이즈와 그림자(Attached/Cast Shadow)를 이겨내기 위해 보통 latexmath:[K \ge 4]장의 영상을 촬영하고 선형 최소제곱법(Least Squares)으로 풉니다. (수치 안정성을 위해 정규 방정식 ``(S^T S)^-1 S^T i``를 직접 역행렬로 계산하기보다 SVD 기반 의사역행렬 ``np.linalg.lstsq``를 사용하는 것이 안전합니다.)
+
+* **고전 포토메트릭 스테레오의 6가지 핵심 가정**: (1) 정사영(orthographic) 카메라, (2) 무한 원점 방향성 광원(distant directional lights), (3) 람베르트 표면, (4) 선형화된 영상 밝기(CRF 역보정), (5) 모든 프레임에서 고정된 노출(exposure), (6) 그림자(cast shadow)·정반사(specularity)·상호반사(interreflection)가 없거나 별도로 제거됨.
 
 [stem]
 ++++
@@ -358,8 +360,10 @@ def demo_uncalibrated_svd_and_gbr() -> None:
     print(f"특잇값(Singular Values): {np.round(s, 6)}")
     assert s[3] < 1e-12, "그림자 없는 람베르트 관측 행렬은 정확히 랭크 3이어야 합니다."
 
-    # 3. GBR 변환 불변성 검증: B_gbr = G^(-T) B_gt, S_gbr = S_gt G^T
-    # (법선 변환은 공변 벡터이므로 G^(-T)가 곱해지고, 조명은 G^T가 곱해져 내적이 보존됨)
+    # 3. GBR 변환 불변성 검증:
+    #    높이 z'(x, y) = lambda * z(x, y) + mu * x + nu * y 로 변환하면
+    #    유사 법선은 B_gbr = G^(-T) B_gt, 광원은 S_gbr = S_gt G^T 로 변환되어 내적이 보존됨
+    #    (단, 실제 적분 가능 표면까지 대응되려면 G가 3x3 하삼각/특수 형태여야 함)
     mu, nu, lam = 0.25, -0.15, 0.5  # 깊이를 절반(0.5배)으로 납작하게 만든 저부조
     G = np.array([
         [1.0, 0.0, 0.0],

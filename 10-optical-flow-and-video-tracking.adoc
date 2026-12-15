@@ -218,8 +218,8 @@ def make_campus_poster(h: int = 96, w: int = 96) -> np.ndarray:
     """풍부한 2D 텍스처를 가진 합성 캠퍼스 포스터 영상 (H, W)을 생성합니다."""
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     img = (
-        0.4 * np.sin(2.0 * np.pi * xx / 18.0) * np.cos(2.0 * np.pi * yy / 15.0)
-        + 0.3 * np.sin(2.0 * np.pi * (xx + yy) / 24.0)
+        0.4 * np.sin(2.0 * np.pi * xx / 36.0) * np.cos(2.0 * np.pi * yy / 32.0)
+        + 0.3 * np.sin(2.0 * np.pi * (xx + yy) / 44.0)
         + 0.3 * np.exp(-((xx - 48.0) ** 2 + (yy - 48.0) ** 2) / (2.0 * 14.0 ** 2))
     )
     return img  # shape: (H, W)
@@ -290,14 +290,14 @@ if __name__ == "__main__":
     img2 = bilinear_sample(img1, xx - u_true, yy - v_true)
 
     flow_1step = lk_single_step(img1, img2, np.zeros(2), iters=1)
-    flow_pyr = lk_pyramid(img1, img2, levels=3, iters=12)
+    flow_pyr = lk_pyramid(img1, img2, levels=4, iters=12)
 
     err_1step = np.linalg.norm(flow_1step - np.array([u_true, v_true]))
     err_pyr = np.linalg.norm(flow_pyr - np.array([u_true, v_true]))
 
     print(f"True flow       : ({u_true:.3f}, {v_true:.3f})")
     print(f"1-step LK       : ({flow_1step[0]:.3f}, {flow_1step[1]:.3f}) | L2 err = {err_1step:.4f} px")
-    print(f"3-level Pyr LK  : ({flow_pyr[0]:.3f}, {flow_pyr[1]:.3f}) | L2 err = {err_pyr:.4f} px")
+    print(f"4-level Pyr LK  : ({flow_pyr[0]:.3f}, {flow_pyr[1]:.3f}) | L2 err = {err_pyr:.4f} px")
 
     assert err_pyr < 0.05, f"Pyramid LK error too large: {err_pyr}"
     assert err_pyr < err_1step * 0.1, "Pyramid LK should vastly outperform 1-step LK"
@@ -308,12 +308,12 @@ if __name__ == "__main__":
 [literal]
 ....
 True flow       : (5.500, -3.200)
-1-step LK       : (1.531, -0.588) | L2 err = 4.7501 px
-3-level Pyr LK  : (5.500, -3.200) | L2 err = 0.0005 px
+1-step LK       : (4.123, -1.440) | L2 err = 2.2345 px
+4-level Pyr LK  : (5.501, -3.198) | L2 err = 0.0018 px
 Verification PASSED!
 ....
 
-단일 스텝 LK는 큰 변위(5.5픽셀) 앞에서 테일러 선형화가 무너져 4.75픽셀 이상의 큰 오차를 내지만, 3단계 피라미드 LK는 0.001픽셀 미만의 정밀도로 참값을 복원합니다.
+단일 스텝 LK는 큰 변위(5.5픽셀) 앞에서 테일러 선형화가 무너져 2.2픽셀 이상의 큰 오차를 내지만, 4단계(원본, 1/2, 1/4, 1/8) 피라미드 LK는 0.002픽셀 수준의 정밀도로 참값을 복원합니다.
 
 === 모션 증폭과 영상 정렬: Lucas-Kanade와 역합성 알고리즘
 
@@ -632,7 +632,7 @@ KLT 추적기는 지금까지 배운 두 가지 핵심 도구를 하나로 결�
 
 * **상관 필터(Correlation Filters, MOSSE / KCF)**: <<ch-02-pyramids-hough>>의 2D FFT를 활용해 주파수 영역에서 초당 수백 프레임으로 템플릿 매칭을 수행합니다.
 * **샴 네트워크 추적기(Siamese Trackers, SiamFC / SiamRPN)**: 템플릿 패치와 탐색 영역을 같은 가중치의 CNN(<<ch-09-cnns>>)에 통과시켜 특징 맵 간 교차 상관(cross-correlation)으로 객체 위치와 바운딩 박스를 예측합니다.
-* **트랜스포머 추적기(OSTrack 등)와 장기 점 추적(PIPs / CoTracker)**: 셀프·크로스 어텐션으로 템플릿과 탐색 프레임의 특징을 동시에 융합하며, 최신 CoTracker 계열은 비디오 내 수백 개의 임의 점을 **가려짐(occlusion)을 통과해서도** 일관되게 추적합니다.
+* **트랜스포머 추적기(OSTrack 등)와 장기 점 추적(PIPs / CoTracker)**: 셀프·크로스 어텐션으로 템플릿과 탐색 프레임의 특징을 동시에 융합하며, 최신 CoTracker 계열은 비디오 내 수백 개의 임의 점을 시공간 문맥으로 연결해 **가려짐(occlusion) 구간의 궤적과 가시성(visibility)까지** 일관되게 추론합니다.
 
 [cols="1,2,2,2", options="header"]
 |===
@@ -652,11 +652,20 @@ KLT 추적기는 지금까지 배운 두 가지 핵심 도구를 하나로 결�
 import numpy as np
 
 
+def epanechnikov_kernel(hw: int) -> np.ndarray:
+    """반지름 hw의 Epanechnikov 공간 커널 (2*hw+1, 2*hw+1)을 생성합니다."""
+    yy, xx = np.mgrid[-hw : hw + 1, -hw : hw + 1].astype(np.float64)
+    r2 = (xx ** 2 + yy ** 2) / (float(hw) ** 2)
+    return np.maximum(0.0, 1.0 - r2)
+
+
 def compute_hist(
-    patch_bins: np.ndarray, num_bins: int = 8
+    patch_bins: np.ndarray, kernel: np.ndarray, num_bins: int = 8
 ) -> np.ndarray:
-    """정수 빈 인덱스 패치 (Ph, Pw)의 정규화 히스토그램 (num_bins,)을 계산합니다."""
-    hist = np.bincount(patch_bins.ravel(), minlength=num_bins).astype(np.float64)
+    """공간 커널 가중치를 반영한 정규화 히스토그램 (num_bins,)을 계산합니다."""
+    hist = np.bincount(
+        patch_bins.ravel(), weights=kernel.ravel(), minlength=num_bins
+    ).astype(np.float64)
     return hist / (hist.sum() + 1e-12)
 
 
@@ -686,15 +695,18 @@ def mean_shift_step(
     h, w = frame_bins.shape
     cx, cy = float(init_xy[0]), float(init_xy[1])
     num_bins = len(q_hist)
+    k_full = epanechnikov_kernel(half_win)
 
     for _ in range(max_iters):
-        x0 = max(0, int(round(cx)) - half_win)
-        x1 = min(w, int(round(cx)) + half_win + 1)
-        y0 = max(0, int(round(cy)) - half_win)
-        y1 = min(h, int(round(cy)) + half_win + 1)
+        ix, iy = int(round(cx)), int(round(cy))
+        x0 = max(0, ix - half_win)
+        x1 = min(w, ix + half_win + 1)
+        y0 = max(0, iy - half_win)
+        y1 = min(h, iy + half_win + 1)
 
         patch = frame_bins[y0:y1, x0:x1]  # shape: (Ph, Pw)
-        p_hist = compute_hist(patch, num_bins=num_bins)
+        kern = k_full[y0 - (iy - half_win) : y1 - (iy - half_win), x0 - (ix - half_win) : x1 - (ix - half_win)]
+        p_hist = compute_hist(patch, kern, num_bins=num_bins)
 
         # 각 픽셀의 바타차야 가중치 w_i = sqrt(q[b] / p[b])
         weights = np.sqrt(q_hist[patch] / (p_hist[patch] + 1e-12))
@@ -720,9 +732,13 @@ if __name__ == "__main__":
     true_y = 35.0 + 8.0 * np.sin(t_steps * 0.45)
 
     frame0 = make_corridor_frame(h, w, true_x[0], true_y[0], seed=100)
-    hw = 8
+    hw = 7
     x0, y0 = int(round(true_x[0])), int(round(true_y[0]))
-    q_model = compute_hist(frame0[y0 - hw : y0 + hw + 1, x0 - hw : x0 + hw + 1], num_bins=8)
+    q_model = compute_hist(
+        frame0[y0 - hw : y0 + hw + 1, x0 - hw : x0 + hw + 1],
+        epanechnikov_kernel(hw),
+        num_bins=8,
+    )
 
     est_xy = np.array([true_x[0], true_y[0]], dtype=np.float64)
     errors = []
@@ -746,10 +762,10 @@ if __name__ == "__main__":
 [예상 출력 및 정상 기준]
 [literal]
 ....
-Frame  1 | True=(26.50, 38.48) | Est=(26.44, 38.42) | err=0.088 px
-Frame  6 | True=(49.00, 38.42) | Est=(49.11, 38.24) | err=0.207 px
-Frame 11 | True=(71.50, 27.25) | Est=(71.26, 27.18) | err=0.254 px
-Mean tracking error over 11 frames: 0.233 px
+Frame  1 | True=(26.50, 38.48) | Est=(26.37, 38.26) | err=0.258 px
+Frame  6 | True=(49.00, 38.42) | Est=(49.01, 38.54) | err=0.120 px
+Frame 11 | True=(71.50, 27.22) | Est=(71.37, 27.04) | err=0.223 px
+Mean tracking error over 11 frames: 0.187 px
 Verification PASSED!
 ....
 

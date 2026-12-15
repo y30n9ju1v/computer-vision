@@ -226,14 +226,14 @@ Level 3: shape=(8, 8), G_std= 40.32, L_std= 40.32
 
 ==== 2차원 이산 푸리에 변환(2D DFT)과 합성곱 정리
 
-크기 latexmath:[M \times N]인 영상 latexmath:[I(x, y)]의 2차원 이산 푸리에 변환 latexmath:[F(u, v)]는 다음과 같이 정의됩니다.
+크기 latexmath:[H \times W]인 영상 latexmath:[I(y, x)]의 2차원 이산 푸리에 변환 latexmath:[F(v, u)]는 다음과 같이 정의됩니다.
 
 [stem]
 ++++
-F(u, v) = \sum_{x=0}^{M-1} \sum_{y=0}^{N-1} I(x, y) \exp\!\left( -j 2\pi \left(\frac{ux}{M} + \frac{vy}{N}\right) \right)
+F(v, u) = \sum_{y=0}^{H-1} \sum_{x=0}^{W-1} I(y, x) \exp\!\left( -j 2\pi \left(\frac{v y}{H} + \frac{u x}{W}\right) \right)
 ++++
 
-여기서 latexmath:[u, v]는 각각 세로·가로 방향의 공간 주파수이며, latexmath:[F(u, v)]는 복소수입니다.
+여기서 latexmath:[u, v]는 각각 가로(x)·세로(y) 방향의 공간 주파수이며, latexmath:[F(v, u)]는 복소수입니다.
 복소수의 크기 latexmath:[|F(u, v)|]는 해당 주파수 물결이 영상에 얼마나 강하게 들어 있는지(진폭 스펙트럼)를, 각도 latexmath:[\angle F(u, v)]는 그 물결이 어디에 위치하는지(위상 스펙트럼)를 나타냅니다.
 
 * **저주파 성분** (`` ``fftshift`` `` 후 스펙트럼의 **중앙**): 영상 전체의 평균 밝기(DC 성분, latexmath:[F(0, 0)])와 부드럽게 변하는 배경입니다.
@@ -247,7 +247,7 @@ F(u, v) = \sum_{x=0}^{M-1} \sum_{y=0}^{N-1} I(x, y) \exp\!\left( -j 2\pi \left(\
 ++++
 
 공간 영역에서 계산량이 큰 2차원 합성곱(latexmath:[I * h])은, 주파수 영역에서는 단순히 **같은 위치의 복소수끼리 원소별 곱셈(latexmath:[F \cdot H])**을 하는 것과 완전히 같습니다!
-가우시안 커널의 푸리에 변환 역시 가우시안 모양이므로, 가우시안 블러는 주파수 영역의 중앙(저주파)은 1에 가깝게 통과시키고 외곽(고주파)은 부드럽게 0으로 깎아 내는 **이상적인 저역 통과 필터**입니다.
+가우시안 커널의 푸리에 변환 역시 가우시안 모양이므로, 가우시안 블러는 주파수 영역의 중앙(저주파)은 1에 가깝게 통과시키고 외곽(고주파)은 부드럽게 0으로 감쇠시켜 링잉 없이 고주파를 억제하는 **부드러운 저역 통과 필터**입니다. (반면 차단 주파수 바깥을 0으로 칼같이 잘라내는 필터를 **이상적 저역 통과 필터(Ideal LPF)**라 부릅니다.)
 
 ==== 작은 숫자 손계산: 2×2 평탄 패치 vs 체크무늬 패치
 
@@ -456,18 +456,34 @@ def hough_lines_demo(edge_map: np.ndarray, rho_res: float = 1.0, theta_res_deg: 
     return acc, rhos, thetas
 
 
-def find_top_peaks(acc: np.ndarray, num_peaks: int = 2, suppress_radius: int = 5):
-    """누산기에서 비최대 억제(주변 지우기)로 상위 피크를 추출합니다."""
+def find_top_peaks(
+    acc: np.ndarray,
+    rhos: np.ndarray,
+    num_peaks: int = 2,
+    suppress_radius: int = 5,
+):
+    """누산기에서 θ 주기성과 (-ρ, θ+π) 대척점 등가성을 고려한 비최대 억제로 상위 피크를 추출합니다."""
     work = acc.copy()
+    n_rho, n_theta = work.shape
     peaks = []
     for _ in range(num_peaks):
         idx = np.unravel_index(np.argmax(work), work.shape)
         votes = int(work[idx])
-        peaks.append((idx[0], idx[1], votes))
-        r0, c0 = idx
-        r_lo, r_hi = max(0, r0 - suppress_radius), min(work.shape[0], r0 + suppress_radius + 1)
-        c_lo, c_hi = max(0, c0 - suppress_radius), min(work.shape[1], c0 + suppress_radius + 1)
-        work[r_lo:r_hi, c_lo:c_hi] = 0
+        r0, c0 = int(idx[0]), int(idx[1])
+        peaks.append((r0, c0, votes))
+
+        # (-rho, theta + pi) 대척점의 rho 인덱스
+        r_anti = int(np.argmin(np.abs(rhos + rhos[r0])))
+        for dc in range(-suppress_radius, suppress_radius + 1):
+            c_raw = c0 + dc
+            if 0 <= c_raw < n_theta:
+                r_center, c_idx = r0, c_raw
+            else:
+                # theta = 0 <-> 180 경계를 넘어가면 rho 부호가 반전됨
+                r_center, c_idx = r_anti, c_raw % n_theta
+            r_lo = max(0, r_center - suppress_radius)
+            r_hi = min(n_rho, r_center + suppress_radius + 1)
+            work[r_lo:r_hi, c_idx] = 0
     return peaks
 
 
@@ -488,7 +504,7 @@ if __name__ == "__main__":
     edge_map[ny, nx] = 1
 
     acc, rhos, thetas = hough_lines_demo(edge_map, rho_res=1.0, theta_res_deg=1.0)
-    peaks = find_top_peaks(acc, num_peaks=2, suppress_radius=6)
+    peaks = find_top_peaks(acc, rhos, num_peaks=2, suppress_radius=6)
 
     print("=== 허프 변환 상위 2개 직선 검출 결과 ===")
     detected = []
@@ -509,7 +525,7 @@ if __name__ == "__main__":
 [literal]
 ----
 === 허프 변환 상위 2개 직선 검출 결과 ===
-Rank 1: rho= 20.49, theta=  0.0 deg, votes=55
+Rank 1: rho= 20.49, theta=  0.0 deg, votes=54
 Rank 2: rho= 42.49, theta= 45.0 deg, votes=51
 검증 성공: 노이즈 속에서도 두 직선을 정확히 복원했습니다.
 ----
@@ -522,7 +538,7 @@ Rank 2: rho= 42.49, theta= 45.0 deg, votes=51
 |===
 | 핵심 개념 | 원리 요약 | 실전 활용
 | 에일리어싱과 다운샘플링 | 나이퀴스트 조건(latexmath:[f_s \ge 2 f_{\max}]) 위반 시 고주파가 저주파로 왜곡됨. 블러 후 축소 필수. | 썸네일 생성, 피라미드 구축
-| 가우시안·라플라시안 피라미드 | 저주파 누적(가우시안)과 스케일별 잔차(라플라시안)로 분해하며 100% 무손실 복원 가능. | 다중 스케일 탐색, 이미지 블렌딩
+| 가우시안·라플라시안 피라미드 | 저주파 누적(가우시안)과 스케일별 잔차(라플라시안)로 분해하며, 동일 연산·부동소수점·무양자화 조건에서 무손실 복원 가능. | 다중 스케일 탐색, 이미지 블렌딩
 | 2D FFT와 합성곱 정리 | 공간 영역 합성곱 = 주파수 영역 원소별 곱셈. 가우시안 필터는 링잉이 없음. | 대용량 커널 필터링, 주기 노이즈 제거
 | 캐니 에지와 허프 변환 | NMS로 1픽셀 에지를 뽑고, 극좌표 latexmath:[\rho = x\cos\theta + y\sin\theta] 투표로 직선 검출. | 차선 인식, 건물 구조선·원 검출
 |===

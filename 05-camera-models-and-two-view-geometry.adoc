@@ -45,7 +45,7 @@ ifndef::xrefstyle[:xrefstyle: short]
 \mathbf{P} = \mathbf{K} \begin{bmatrix} \mathbf{R} & \mathbf{t} \end{bmatrix} \in \mathbb{R}^{3 \times 4}
 ++++
 
-여기서 latexmath:[f_x, f_y]는 픽셀 단위 초점거리, latexmath:[(c_x, c_y)]는 주점(Principal Point, 보통 이미지 중앙), latexmath:[s]는 센서 축 비대칭(Skew, 현대 디지털 카메라에서는 거의 ``0``)입니다. 이를 동차 좌표로 합치면 모든 투영이 단 하나의 latexmath:[3 \times 4] 행렬 곱으로 표현됩니다.
+여기서 latexmath:[f_x, f_y]는 픽셀 단위 초점거리, latexmath:[(c_x, c_y)]는 주점(Principal Point, 보통 이미지 중앙), latexmath:[s]는 픽셀 좌표축의 비직교성(Skew, 센서 격자의 기울어짐 정도이며 현대 디지털 카메라에서는 거의 ``0``)입니다. 이를 동차 좌표로 합치면 모든 투영이 단 하나의 latexmath:[3 \times 4] 행렬 곱으로 표현됩니다.
 
 [stem]
 ++++
@@ -65,7 +65,7 @@ ifndef::xrefstyle[:xrefstyle: short]
 
 latexmath:[\mathbf{P}]는 원소가 12개이고 스케일 불변성 때문에 **자유도가 11**입니다. 4장의 호모그래피 DLT와 정확히 같은 방식으로, 3D–2D 대응점 한 쌍당 선형 방정식 2개를 만들 수 있으므로 **최소 6쌍의 비공면(Non-coplanar) 3D–2D 대응점**이 있으면 SVD로 latexmath:[\mathbf{P}]를 추정할 수 있습니다.
 
-구한 행렬 latexmath:[\mathbf{P} = [\mathbf{M} \mid \mathbf{p}_4\]]에서 왼쪽 latexmath:[3 \times 3] 블록은 latexmath:[\mathbf{M} = \mathbf{K}\mathbf{R}]입니다. ``K``는 상삼각 행렬(Upper Triangular)이고 ``R``은 직교 행렬(Orthogonal)이므로, 선형대수의 **RQ 분해**(QR 분해의 행·열 반전 버전)를 적용하면 ``K``와 ``R``을 깔끔하게 분리할 수 있습니다. 이후 latexmath:[\mathbf{t} = \mathbf{K}^{-1}\mathbf{p}_4]로 이동 벡터까지 얻습니다. 만약 ``K``를 미리 알고 있는 상태에서 카메라 자세 ``[R|t]``만 찾는 문제라면 이를 **PnP(Perspective-n-Point)** 문제라 부르며, 최소 3~4쌍의 점으로 실시간 자세 추정이 가능합니다.
+구한 행렬 latexmath:[\mathbf{P} = [\mathbf{M} \mid \mathbf{p}_4\]]에서 왼쪽 latexmath:[3 \times 3] 블록은 latexmath:[\mathbf{M} = \mathbf{K}\mathbf{R}]입니다. ``K``는 상삼각 행렬(Upper Triangular)이고 ``R``은 직교 행렬(Orthogonal)이므로, 선형대수의 **RQ 분해**(QR 분해의 행·열 반전 버전)를 적용하면 ``K``와 ``R``을 깔끔하게 분리할 수 있습니다. 이후 latexmath:[\mathbf{t} = \mathbf{K}^{-1}\mathbf{p}_4]로 이동 벡터까지 얻습니다. 만약 ``K``를 미리 알고 있는 상태에서 카메라 자세 ``[R|t]``만 찾는 문제라면 이를 **PnP(Perspective-n-Point)** 문제라 부르며, 최소 3쌍(P3P는 일반적으로 최대 4개의 복수 해가 존재하므로 4번째 점으로 모호성을 해소) 또는 4쌍 이상의 점으로 실시간 자세 추정이 가능합니다.
 
 참고로 실제 광각 렌즈에서는 직선이 바깥쪽(배럴 왜곡)이나 안쪽(핀쿠션 왜곡)으로 휘어지는 **방사 왜곡(Radial Distortion)**이 발생합니다. 이는 정규화 좌표의 반지름 latexmath:[r^2 = x_n^2 + y_n^2]에 대한 다항식 latexmath:[x_{\text{dist}} = x_n(1 + k_1 r^2 + k_2 r^4)]로 모델링하여 사전에 보정(Undistort)합니다.
 
@@ -297,7 +297,7 @@ Mean 3D triangulation error (0.2px noise): 10.67 mm
 
 이제 ``K``를 알고 있다면 latexmath:[\mathbf{E} = \mathbf{K}_2^T \mathbf{F} \mathbf{K}_1]을 얻고(특이값을 ``(1, 1, 0)``으로 투영), ``E``를 SVD(latexmath:[\mathbf{E} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^T])하여 두 카메라의 상대 자세 latexmath:[(\mathbf{R}, \mathbf{t})]를 복원할 수 있습니다. 이때 수학적으로 **4가지 후보** latexmath:[(\mathbf{U}\mathbf{W}\mathbf{V}^T, \pm \mathbf{u}_3)], latexmath:[(\mathbf{U}\mathbf{W}^T\mathbf{V}^T, \pm \mathbf{u}_3)]가 나옵니다(단, latexmath:[\mathbf{W} = \begin{bmatrix}0&-1&0\\1&0&0\\0&0&1\end{bmatrix}]).
 
-이 4가지 중 단 하나만이 **복원된 3D 점들이 두 카메라 모두의 앞쪽(양의 깊이, latexmath:[Z_{c1} > 0, Z_{c2} > 0])**에 놓이는 물리적으로 올바른 해입니다. 4개 후보 각각에 대해 대응점들을 삼각측량해 양의 깊이 개수가 가장 많은 후보를 고르는 과정을 **치랄성 검사(Cheirality Check)**라 합니다.
+노이즈가 과도하지 않고 비퇴화(non-degenerate) 배치일 때, 이 4가지 중 하나만이 **복원된 3D 점들이 두 카메라 모두의 앞쪽(양의 깊이, latexmath:[Z_{c1} > 0, Z_{c2} > 0])**에 놓이는 물리적으로 올바른 해입니다. 4개 후보 각각에 대해 대응점들을 삼각측량해 양의 깊이 개수가 가장 많은 후보를 고르는 과정을 **치랄성 검사(Cheirality Check)**라 합니다.
 
 다음 스크립트는 정규화 8점 알고리즘으로 ``F``를 추정하고, ``E``의 4가지 자세 후보 중 치랄성 검사로 참 자세 ``[R|t]``를 정확히 찾아내는 완결형 코드입니다.
 
@@ -440,7 +440,7 @@ Recovered rotation error         : 0.0000 deg
 Recovered translation cosine sim : 1.000000 (1.0이면 방향 일치)
 ----
 
-* 정상 기준: ``F_est``의 랭크가 정확히 ``2``이고 에피폴라 잔차가 ``1e-12`` 이하이며, 치랄성 검사를 거쳐 복원한 회전 오차가 ``0.0000 deg``, 이동 방향 코사인 유사도가 ``1.000000``이면 완벽하게 동작한 것입니다.
+* 정상 기준: ``F_est``의 랭크가 정확히 ``2``이고 대수적 에피폴라 잔차(``x2^T F x1``, 참고로 스케일 의존적이므로 노이즈가 있는 실전에서는 픽셀 단위의 Sampson 거리도 함께 확인)가 ``1e-12`` 이하이며, 치랄성 검사를 거쳐 복원한 회전 오차가 ``0.0000 deg``, 이동 방향 코사인 유사도가 ``1.000000``이면 잘 동작한 것입니다.
 
 === 요약 및 자가 점검
 

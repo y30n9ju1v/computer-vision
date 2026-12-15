@@ -10,8 +10,14 @@ cd "$ROOT_DIR"
 echo "[1/4] Building HTML with strict AsciiDoc checks..."
 asciidoctor --failure-level=WARN -a docinfo=shared index.adoc -o index.html
 
-echo "[2/4] Running HTML lint & Python listing syntax checks..."
-python3 examples/test_book_listings.py --lint-html index.html
+echo "[2/4] Running HTML lint, Python listing syntax & execution checks..."
+if python3 -c "import numpy" >/dev/null 2>&1; then
+  python3 examples/test_book_listings.py --lint-html index.html --run
+elif command -v uv >/dev/null 2>&1; then
+  uv run --offline --with numpy python3 examples/test_book_listings.py --lint-html index.html --run
+else
+  python3 examples/test_book_listings.py --lint-html index.html
+fi
 
 CHROME_BIN=""
 for candidate in \

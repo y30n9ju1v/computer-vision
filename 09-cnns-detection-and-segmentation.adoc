@@ -318,13 +318,13 @@ Non-zero footprint after 2x (3x3 Conv): 25 pixels (5x5 = 25)
 
 |2단계 탐지기 (Two-Stage)
 |R-CNN, Fast R-CNN, Faster R-CNN
-|1단계(RPN)에서 물체가 있을 법한 후보 영역(Region Proposal)을 뽑고, 2단계에서 분류와 박스 정밀 회귀 수행
+|1단계에서 후보 영역(Region Proposal; R-CNN/Fast R-CNN은 Selective Search 등 외부 기법, Faster R-CNN은 학습 가능한 RPN)을 뽑고, 2단계에서 분류와 박스 정밀 회귀 수행
 |작은 물체와 정밀도(mAP)가 우수하나, 구조가 다소 복잡하고 상대적으로 느림
 
 |1단계 탐지기 (One-Stage)
 |YOLO, SSD, RetinaNet
-|후보 영역 제안 단계 없이 이미지를 격자(Grid)로 나누어 한 번의 순전파로 클래스와 박스를 동시 예측
-|실시간(30+ FPS) 추론이 가능해 캠퍼스 로봇·자율주행에 매우 적합
+|후보 영역 제안 단계 없이 특징 맵의 격자(Grid)·앵커 또는 중심점 기반으로 한 번의 순전파로 클래스와 박스를 동시 예측
+|구조가 단순하고 추론 속도가 빨라(경량 모델·GPU 환경에서 실시간 추론 가능) 캠퍼스 로봇·자율주행에 적합
 
 |인스턴스 세그멘테이션
 |Mask R-CNN
@@ -381,13 +381,13 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou_thresh: float = 0.5) -> list[
 
 
 def compute_miou(gt_mask: np.ndarray, pred_mask: np.ndarray, num_classes: int) -> tuple[float, list[float]]:
-    """시맨틱 세그멘테이션 클래스별 IoU와 mIoU 계산."""
+    """시맨틱 세그멘테이션 클래스별 IoU와 mIoU 계산 (GT·예측 모두에 없는 클래스는 NaN으로 제외)."""
     ious: list[float] = []
     for c in range(num_classes):
         inter = int(np.sum((gt_mask == c) & (pred_mask == c)))
         union = int(np.sum((gt_mask == c) | (pred_mask == c)))
-        ious.append(inter / union if union > 0 else 1.0)
-    return float(np.mean(ious)), ious
+        ious.append(inter / union if union > 0 else float("nan"))
+    return float(np.nanmean(ious)), ious
 
 
 if __name__ == "__main__":
