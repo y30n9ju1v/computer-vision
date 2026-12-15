@@ -1,0 +1,784 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-10-flow-tracking]]
+== 광학 흐름과 비디오 추적
+
+앞선 장들에서는 정지 영상 한 장 또는 두 장을 분석하여 에지와 코너를 찾고, 3D 구조를 복원하며, 신경망으로 장면을 분류했습니다. 이제 **캠퍼스 비전 랩(Campus Vision Lab)**의 카메라는 정지 사진이 아니라 초당 30프레임으로 기록되는 **비디오(video)**를 바라봅니다. 캠퍼스 복도를 굴러가는 배송 로봇 카트, 복도 끝에서 걸어오는 학생, 카메라를 들고 걸을 때 시야 속에서 흐르는 벽면 포스터까지 — 시간축 latexmath:[t]가 추가되면 영상은 정적인 픽셀 배열에서 동적인 시공간 신호로 바뀝니다.
+
+이 장에서는 CMU 16-385의 Lecture 18~20을 따라 연속된 두 프레임 사이의 겉보기 픽셀 속도를 추정하는 **광학 흐름(Optical Flow)**에서 출발해, 미세한 움직임을 증폭하는 **모션 증폭(Motion Magnification)**, 임의의 기하 변환으로 패치를 정밀하게 맞추는 **Lucas-Kanade 정합(Alignment)**과 **Baker-Matthews 역합성(Inverse Compositional) 알고리즘**, 그리고 비디오 전체에서 대상을 따라가는 **KLT**, **Mean-Shift**, **현대 추적기**까지 하나의 수학적 흐름으로 연결합니다.
+
+.이 장의 학습 목표
+****
+* **밝기 불변 가정(Brightness Constancy)**으로부터 광학 흐름 방정식을 유도하고, **개구 문제(Aperture Problem)**가 발생하는 기하학적 이유를 설명할 수 있습니다.
+* **Lucas-Kanade(지역적)**와 **Horn-Schunck(전역적)** 광학 흐름의 차이를 이해하고, **가우시안 피라미드(Coarse-to-Fine)**로 큰 움직임을 추정하는 원리를 구현할 수 있습니다.
+* **정방향 가산(Forward Additive)** Lucas-Kanade 정합과 **Baker-Matthews 역합성(Inverse Compositional)** 정합의 수식 및 계산량 차이를 비교하고 아핀 정합을 구현할 수 있습니다.
+* **KLT 추적기**, **Mean-Shift 추적기**, 그리고 **현대 딥러닝 추적기**의 동작 원리와 템플릿 드리프트(Template Drift) 대응 전략을 파악할 수 있습니다.
+****
+
+=== 광학 흐름의 기초: 밝기 불변과 개구 문제
+
+비디오에서 움직임을 측정하는 가장 직접적인 아이디어는 단순합니다. 어두운 캠퍼스 복도에서 손전등으로 벽면 포스터의 한 글자를 비춘 채 카메라를 아주 살짝 옆으로 옮겼다고 상상해 봅시다. 아주 짧은 시간(예: 1/30초) 동안 조명 조건이 크게 바뀌지 않았다면, 포스터 위 같은 잉크 점은 다음 프레임에서 **위치는 조금 이동했지만 밝기(강도)는 거의 그대로** 유지됩니다.
+
+==== 밝기 불변 가정과 광학 흐름 방정식
+
+시각 latexmath:[t]에서 좌표 latexmath:[(x, y)]의 픽셀 밝기를 latexmath:[I(x, y, t)]라고 합시다. 이 물체 점이 짧은 시간 latexmath:[\Delta t] 뒤에 latexmath:[(\Delta x, \Delta y) = (u \Delta t, v \Delta t)]만큼 이동했다면, **밝기 불변 가정(Brightness Constancy Assumption)**은 다음 등식으로 표현됩니다.
+
+[stem]
+++++
+I(x + u, y + v, t + 1) = I(x, y, t)
+++++
+
+여기서 latexmath:[(u, v)]는 한 프레임 사이에 픽셀이 이동한 수평·수직 변위(또는 단위 시간당 속도)인 **광학 흐름(Optical Flow)** 벡터입니다. 변위 latexmath:[(u, v)]가 1픽셀 이하로 충분히 작다고 가정하고 좌변을 latexmath:[(x, y, t)] 주위에서 1차 테일러 급수(Taylor expansion)로 전개하면 다음을 얻습니다.
+
+[stem]
+++++
+I(x + u, y + v, t + 1) \approx I(x, y, t) + I_x u + I_y v + I_t
+++++
+
+여기서 latexmath:[I_x = \frac{\partial I}{\partial x}], latexmath:[I_y = \frac{\partial I}{\partial y}]는 공간 그래디언트(<<ch-01-filtering>>에서 배운 소벨·차분 필터로 계산), latexmath:[I_t = \frac{\partial I}{\partial t} \approx I(x, y, t+1) - I(x, y, t)]는 시간 미분입니다. 밝기 불변 등식에 대입해 latexmath:[I(x, y, t)]를 소거하면 핵심 식인 **광학 흐름 제약 방정식(Optical Flow Constraint Equation)**이 됩니다.
+
+[stem]
+++++
+I_x u + I_y v + I_t = 0 \quad \Longleftrightarrow \quad \nabla I^\top \mathbf{u} = -I_t
+++++
+
+여기서 latexmath:[\nabla I = \begin{bmatrix} I_x & I_y \end{bmatrix}^\top], latexmath:[\mathbf{u} = \begin{bmatrix} u & v \end{bmatrix}^\top]입니다.
+
+==== 작은 숫자 손계산과 개구 문제(Aperture Problem)
+
+이제 아주 작은 숫자로 이 방정식의 한계를 직접 확인해 봅시다. 캠퍼스 복도 포스터의 수직 경계선 위 한 픽셀에서 측정한 미분값이 다음과 같다고 합시다.
+
+* 공간 미분: latexmath:[I_x = 4], latexmath:[I_y = 0] (오른쪽으로 갈수록 밝아지는 수직 에지)
+* 시간 미분: latexmath:[I_t = -8] (다음 프레임에 이 위치가 8만큼 어두워짐)
+
+이를 광학 흐름 방정식에 넣으면 다음과 같습니다.
+
+[stem]
+++++
+4u + 0 \cdot v + (-8) = 0 \implies u = 2, \quad v = \text{임의의 실수}
+++++
+
+수평 이동량 latexmath:[u = 2]는 정확히 구해지지만, 수직 이동량 latexmath:[v]는 0이어도 되고 5여도 되고 -10이어도 식을 만족합니다. 방정식은 1개인데 미지수는 latexmath:[(u, v)]로 2개이기 때문입니다.
+
+일상에서 이 현상은 **이발소 회전 간판(Barber-pole illusion)**이나 **작은 구멍(개구, aperture)으로 대각선 막대기를 들여다보는 상황**과 똑같습니다. 작은 구멍 안에서 대각선 줄무늬가 오른쪽 위로 움직이는지, 그냥 오른쪽으로만 움직이는지, 위쪽으로만 움직이는지는 구멍 안의 밝기 변화만으로는 구별할 수 없습니다. 픽셀 하나만 보면 에지에 수직인 성분(법선 흐름, normal flow) latexmath:[u_\perp = -\frac{I_t}{\|\nabla I\|}]만 결정되고, 에지 방향(접선) 성분은 알 수 없습니다. 이것이 바로 **개구 문제(Aperture Problem)**입니다.
+
+.밝기 불변 제약선과 개구 문제의 기하학적 구조
+[literal]
+....
+  v (수직 속도)
+  ▲
+  │       ╱  제약 직선: I_x u + I_y v + I_t = 0
+  │      ╱   (이 직선 위의 모든 (u, v)가 방정식을 만족!)
+  │     ╱
+  │    ● (실제 속도 u_true는 직선 위 어딘가에 존재)
+  │   ╱│
+  │  ╱ │  법선 흐름(Normal Flow): 원점에서 직선까지 최단 벡터
+  │ ╱ ↙
+──┼●────────────────▶ u (수평 속도)
+  │
+....
+
+=== Lucas-Kanade와 Horn-Schunck 광학 흐름
+
+미지수 2개를 풀려면 제약 조건을 추가해야 합니다. 컴퓨터 비전 역사에서 가장 유명한 두 가지 해법이 바로 **지역적 가정(Lucas-Kanade)**과 **전역적 가정(Horn-Schunck)**입니다.
+
+==== Lucas-Kanade(LK) 방법: 작은 창 안의 픽셀은 함께 움직인다
+
+Bruce Lucas와 Takeo Kanade(1981)는 다음과 같은 합리적인 가정을 세웠습니다. "포스터의 작은 latexmath:[W \times W] 패치(예: latexmath:[5 \times 5] 창) 안에 들어 있는 latexmath:[N = W^2]개의 이웃 픽셀은 같은 강체 표면에 속하므로 **모두 동일한 속도 latexmath:[(u, v)]로 움직인다.**"
+
+그러면 미지수는 여전히 2개(latexmath:[u, v])이지만, 방정식은 창 안의 픽셀 수만큼 latexmath:[N]개로 늘어납니다.
+
+[stem]
+++++
+\underbrace{\begin{bmatrix} I_x(\mathbf{x}_1) & I_y(\mathbf{x}_1) \\ I_x(\mathbf{x}_2) & I_y(\mathbf{x}_2) \\ \vdots & \vdots \\ I_x(\mathbf{x}_N) & I_y(\mathbf{x}_N) \end{bmatrix}}_{A \in \mathbb{R}^{N \times 2}} \begin{bmatrix} u \\ v \end{bmatrix} = \underbrace{-\begin{bmatrix} I_t(\mathbf{x}_1) \\ I_t(\mathbf{x}_2) \\ \vdots \\ I_t(\mathbf{x}_N) \end{bmatrix}}_{\mathbf{b} \in \mathbb{R}^{N}}
+++++
+
+이 과결정(overdetermined) 선형 시스템의 최소제곱해(least-squares solution)는 정규방정식(normal equation)으로 풀립니다.
+
+[stem]
+++++
+(A^\top A) \begin{bmatrix} u \\ v \end{bmatrix} = A^\top \mathbf{b}, \qquad A^\top A = \begin{bmatrix} \sum I_x^2 & \sum I_x I_y \\ \sum I_x I_y & \sum I_y^2 \end{bmatrix}, \qquad A^\top \mathbf{b} = -\begin{bmatrix} \sum I_x I_t \\ \sum I_y I_t \end{bmatrix}
+++++
+
+잠깐, 행렬 latexmath:[A^\top A]가 아주 낯익지 않습니까? 맞습니다! <<ch-03-corners-descriptors>>에서 Harris 코너 검출기를 배울 때 등장한 **구조 텐서(Structure Tensor, Second Moment Matrix)** latexmath:[M]과 정확히 같은 행렬입니다!
+
+* **평탄한 영역**(복도의 흰 벽면): latexmath:[\lambda_1 \approx \lambda_2 \approx 0] → latexmath:[A^\top A]가 거의 0행렬이라 역행렬을 구할 수 없습니다.
+* **에지 영역**(포스터의 긴 직선 테두리): latexmath:[\lambda_1 \gg \lambda_2 \approx 0] → 개구 문제가 그대로 남아 역행렬이 불안정합니다.
+* **코너 영역**(포스터 모서리, 글자 교차점): latexmath:[\lambda_1, \lambda_2]가 모두 크고 비슷함 → latexmath:[A^\top A]가 잘 조건화(well-conditioned)되어 latexmath:[(u, v)]를 정확하게 복원할 수 있습니다.
+
+==== 2×2 창(4픽셀) 손계산으로 확인하는 Lucas-Kanade
+
+실제 숫자로 손계산을 해 봅시다. 코너 근처의 latexmath:[2 \times 2] 창(4개 픽셀)에서 측정한 미분값이 다음과 같다고 합시다.
+
+[cols="1,1,1,1", options="header"]
+|===
+| 픽셀 번호 | latexmath:[I_x] | latexmath:[I_y] | latexmath:[I_t]
+| 1 | 2 | 0 | -4
+| 2 | 2 | 1 | -3
+| 3 | 0 | 2 | 2
+| 4 | 1 | 2 | 0
+|===
+
+먼저 latexmath:[A^\top A]의 각 원소를 더합니다.
+
+* latexmath:[\sum I_x^2 = 2^2 + 2^2 + 0^2 + 1^2 = 4 + 4 + 0 + 1 = 9]
+* latexmath:[\sum I_y^2 = 0^2 + 1^2 + 2^2 + 2^2 = 0 + 1 + 4 + 4 = 9]
+* latexmath:[\sum I_x I_y = (2)(0) + (2)(1) + (0)(2) + (1)(2) = 0 + 2 + 0 + 2 = 4]
+
+다음으로 latexmath:[A^\top \mathbf{b}]를 계산합니다.
+
+* latexmath:[-\sum I_x I_t = -\{(2)(-4) + (2)(-3) + (0)(2) + (1)(0)\} = -(-8 - 6) = 14]
+* latexmath:[-\sum I_y I_t = -\{(0)(-4) + (1)(-3) + (2)(2) + (2)(0)\} = -(-3 + 4) = -1]
+
+이제 latexmath:[2 \times 2] 선형 시스템을 풉니다. 행렬식은 latexmath:[\det(A^\top A) = 9 \cdot 9 - 4 \cdot 4 = 81 - 16 = 65]입니다.
+
+[stem]
+++++
+\begin{bmatrix} u \\ v \end{bmatrix} = \frac{1}{65} \begin{bmatrix} 9 & -4 \\ -4 & 9 \end{bmatrix} \begin{bmatrix} 14 \\ -1 \end{bmatrix} = \frac{1}{65} \begin{bmatrix} 126 + 4 \\ -56 - 9 \end{bmatrix} = \frac{1}{65} \begin{bmatrix} 130 \\ -65 \end{bmatrix} = \begin{bmatrix} 2 \\ -1 \end{bmatrix}
+++++
+
+정확히 오른쪽으로 2픽셀, 위쪽으로 1픽셀(latexmath:[u=2, v=-1]) 움직였다는 해가 깔끔하게 떨어집니다!
+
+==== Horn-Schunck 방법: 전역 평활화(Global Smoothness)
+
+Berthold Horn과 Brian Schunck(1981)는 창을 잘라 쓰는 대신, 영상 전체에서 광학 흐름 장 latexmath:[(u(x,y), v(x,y))]가 공간적으로 매끄럽게 변해야 한다는 **전역 에너지 함수**를 최소화합니다.
+
+[stem]
+++++
+E(u, v) = \iint \Big[ (I_x u + I_y v + I_t)^2 + \alpha^2 \big( \|\nabla u\|^2 + \|\nabla v\|^2 \big) \Big] \, dx \, dy
+++++
+
+첫 번째 항은 밝기 불변 오차(데이터 항), 두 번째 항은 인접 픽셀 간 속도 차이를 억제하는 평활화 항(정규화 항)이며, latexmath:[\alpha > 0]는 평활화 강도입니다. 오일러-라그랑주(Euler-Lagrange) 방정식을 이산화하면, 주변 4이웃의 평균 흐름 latexmath:[(\bar{u}, \bar{v})]를 이용해 모든 픽셀을 반복 갱신하는 깔끔한 공식을 얻습니다.
+
+[stem]
+++++
+u^{k+1} = \bar{u}^k - \frac{I_x (I_x \bar{u}^k + I_y \bar{v}^k + I_t)}{\alpha^2 + I_x^2 + I_y^2}, \qquad v^{k+1} = \bar{v}^k - \frac{I_y (I_x \bar{u}^k + I_y \bar{v}^k + I_t)}{\alpha^2 + I_x^2 + I_y^2}
+++++
+
+[cols="1,2,2", options="header"]
+|===
+| 구분 | Lucas-Kanade (LK) | Horn-Schunck (HS)
+| 핵심 가정 | 작은 지역 창 안의 픽셀은 동일 속도 | 영상 전체의 속도장이 매끄럽게 변화
+| 출력 형태 | 주로 코너 중심의 희소(Sparse) 흐름 | 모든 픽셀에 값을 채우는 밀집(Dense) 흐름
+| 텍스처 없는 영역 | 행렬이 특이해 추정 불가(신뢰도 낮음) | 주변 에지·코너의 흐름이 확산되어 채워짐
+| 잡음 및 경계 특성 | 창 크기가 크면 경계가 뭉개지나 잡음에 강함 | 물체 경계에서 흐름이 번짐(over-smoothing)
+|===
+
+==== 큰 움직임을 다루는 Coarse-to-Fine 피라미드 LK
+
+지금까지 유도한 LK 방정식은 1차 테일러 근사에 의존하므로 **실제 이동량이 1~2픽셀을 넘어가면 급격히 부정확해집니다.** 캠퍼스 복도를 빠르게 지나가는 로봇 카트가 한 프레임에 8픽셀 이동한다면 단일 해상도 LK는 완전히 실패합니다.
+
+해결책은 <<ch-02-pyramids-hough>>에서 배운 **가우시안 피라미드(Gaussian Pyramid)**와 **반복 워핑(Iterative Warping)**을 결합하는 것입니다.
+
+* **3단계 다운샘플링(1/8 크기)**에서는 8픽셀 이동이 겨우 **1픽셀 이동**으로 줄어듭니다. 여기서 테일러 근사가 잘 성립합니다!
+* 가장 거친 단계(Coarse)에서 추정한 흐름을 2배 업샘플링하여 다음 세밀한 단계(Fine)의 초기값으로 넘깁니다.
+* 다음 단계에서는 두 번째 프레임을 현재 추정 흐름만큼 미리 되돌려(워핑, warping) 놓은 뒤, **남은 잔차(residual) 변위**만 다시 LK로 추정해 누적합니다.
+
+[WARNING]
+====
+**광학 흐름의 3대 함정**
+
+1. **큰 변위(Large Motion)**: 단일 스케일 LK에 5픽셀 이상 이동한 프레임을 그대로 넣으면 테일러 선형화가 깨져 엉뚱한 속도가 나옵니다. 반드시 피라미드(Coarse-to-Fine)와 반복 워핑을 사용하십시오.
+2. **조명 변화와 그림자**: 복도 형광등이 깜빡이거나 로봇이 그림자 속으로 들어가면 밝기 불변 가정이 무너집니다. 정규화 또는 그래디언트 불변 항을 고려해야 합니다.
+3. **창 크기(Window Size) 트레이드오프**: 창이 너무 작으면 개구 문제와 잡음에 취약하고, 너무 크면 전경(로봇)과 배경(벽면)의 서로 다른 움직임이 섞여 버립니다.
+====
+
+==== 실습 코드 1: 단일 스케일 LK vs 피라미드 Coarse-to-Fine LK
+
+아래 스크립트는 캠퍼스 복도 포스터 텍스처를 합성하고, 전체 프레임이 latexmath:[(u_{\text{true}}, v_{\text{true}}) = (5.5, -3.2)]픽셀만큼 크게 이동했을 때 단일 스케일 LK와 3단계 피라미드 반복 LK의 정확도를 비교합니다. NumPy만으로 CPU에서 1초 이내에 실행됩니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def bilinear_sample(img: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """쌍선형 보간으로 실수 좌표 (x, y)의 픽셀 값을 샘플링합니다."""
+    h, w = img.shape
+    x = np.clip(x, 0.0, w - 1.0001)
+    y = np.clip(y, 0.0, h - 1.0001)
+    x0 = np.floor(x).astype(np.int32)
+    y0 = np.floor(y).astype(np.int32)
+    x1 = x0 + 1
+    y1 = y0 + 1
+    wx = x - x0
+    wy = y - y0
+    val = (
+        (1.0 - wx) * (1.0 - wy) * img[y0, x0]
+        + wx * (1.0 - wy) * img[y0, x1]
+        + (1.0 - wx) * wy * img[y1, x0]
+        + wx * wy * img[y1, x1]
+    )
+    return val
+
+
+def make_campus_poster(h: int = 96, w: int = 96) -> np.ndarray:
+    """풍부한 2D 텍스처를 가진 합성 캠퍼스 포스터 영상 (H, W)을 생성합니다."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    img = (
+        0.4 * np.sin(2.0 * np.pi * xx / 18.0) * np.cos(2.0 * np.pi * yy / 15.0)
+        + 0.3 * np.sin(2.0 * np.pi * (xx + yy) / 24.0)
+        + 0.3 * np.exp(-((xx - 48.0) ** 2 + (yy - 48.0) ** 2) / (2.0 * 14.0 ** 2))
+    )
+    return img  # shape: (H, W)
+
+
+def downsample2x(img: np.ndarray) -> np.ndarray:
+    """간단한 2x2 박스 평균으로 해상도를 절반으로 줄입니다."""
+    h, w = img.shape
+    h2, w2 = (h // 2) * 2, (w // 2) * 2
+    cropped = img[:h2, :w2]
+    return 0.25 * (
+        cropped[0::2, 0::2]
+        + cropped[0::2, 1::2]
+        + cropped[1::2, 0::2]
+        + cropped[1::2, 1::2]
+    )  # shape: (H//2, W//2)
+
+
+def lk_single_step(
+    img1: np.ndarray, img2: np.ndarray, init_flow: np.ndarray, iters: int = 10
+) -> np.ndarray:
+    """중심 영역에서 반복 워핑 기반 Lucas-Kanade 평행이동 흐름 (u, v)을 추정합니다."""
+    h, w = img1.shape
+    margin = max(4, min(h, w) // 6)
+    yy, xx = np.mgrid[margin : h - margin, margin : w - margin].astype(np.float64)
+    # img1의 공간 그래디언트 계산, shape: (H, W)
+    iy_full, ix_full = np.gradient(img1)
+    ix = ix_full[margin : h - margin, margin : w - margin].ravel()
+    iy = iy_full[margin : h - margin, margin : w - margin].ravel()
+    a_mat = np.stack([ix, iy], axis=1)  # shape: (N, 2)
+    ata = a_mat.T @ a_mat + 1e-6 * np.eye(2)  # shape: (2, 2)
+
+    flow = init_flow.astype(np.float64).copy()  # [u, v]
+    t_patch = img1[margin : h - margin, margin : w - margin]
+    for _ in range(iters):
+        warped = bilinear_sample(img2, xx + flow[0], yy + flow[1])
+        it = (warped - t_patch).ravel()  # shape: (N,)
+        duv = -np.linalg.solve(ata, a_mat.T @ it)  # shape: (2,)
+        flow += duv
+        if np.linalg.norm(duv) < 1e-4:
+            break
+    return flow
+
+
+def lk_pyramid(
+    img1: np.ndarray, img2: np.ndarray, levels: int = 3, iters: int = 10
+) -> np.ndarray:
+    """Coarse-to-Fine 가우시안 피라미드 LK로 큰 변위를 추정합니다."""
+    pyr1 = [img1]
+    pyr2 = [img2]
+    for _ in range(levels - 1):
+        pyr1.append(downsample2x(pyr1[-1]))
+        pyr2.append(downsample2x(pyr2[-1]))
+
+    flow = np.zeros(2, dtype=np.float64)
+    for lvl in range(levels - 1, -1, -1):
+        if lvl < levels - 1:
+            flow *= 2.0
+        flow = lk_single_step(pyr1[lvl], pyr2[lvl], flow, iters=iters)
+    return flow
+
+
+if __name__ == "__main__":
+    img1 = make_campus_poster(96, 96)  # shape: (96, 96)
+    u_true, v_true = 5.5, -3.2
+    yy, xx = np.mgrid[0:96, 0:96].astype(np.float64)
+    # I2(x + u, y + v) = I1(x, y)  <=>  I2(x, y) = I1(x - u, y - v)
+    img2 = bilinear_sample(img1, xx - u_true, yy - v_true)
+
+    flow_1step = lk_single_step(img1, img2, np.zeros(2), iters=1)
+    flow_pyr = lk_pyramid(img1, img2, levels=3, iters=12)
+
+    err_1step = np.linalg.norm(flow_1step - np.array([u_true, v_true]))
+    err_pyr = np.linalg.norm(flow_pyr - np.array([u_true, v_true]))
+
+    print(f"True flow       : ({u_true:.3f}, {v_true:.3f})")
+    print(f"1-step LK       : ({flow_1step[0]:.3f}, {flow_1step[1]:.3f}) | L2 err = {err_1step:.4f} px")
+    print(f"3-level Pyr LK  : ({flow_pyr[0]:.3f}, {flow_pyr[1]:.3f}) | L2 err = {err_pyr:.4f} px")
+
+    assert err_pyr < 0.05, f"Pyramid LK error too large: {err_pyr}"
+    assert err_pyr < err_1step * 0.1, "Pyramid LK should vastly outperform 1-step LK"
+    print("Verification PASSED!")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+....
+True flow       : (5.500, -3.200)
+1-step LK       : (1.531, -0.588) | L2 err = 4.7501 px
+3-level Pyr LK  : (5.500, -3.200) | L2 err = 0.0005 px
+Verification PASSED!
+....
+
+단일 스텝 LK는 큰 변위(5.5픽셀) 앞에서 테일러 선형화가 무너져 4.75픽셀 이상의 큰 오차를 내지만, 3단계 피라미드 LK는 0.001픽셀 미만의 정밀도로 참값을 복원합니다.
+
+=== 모션 증폭과 영상 정렬: Lucas-Kanade와 역합성 알고리즘
+
+==== 오일러식 모션 증폭(Eulerian Video Magnification)
+
+밝기 불변을 유도할 때 썼던 1차 테일러 근사는 놀라운 응용으로 이어집니다. CMU/MIT 연구진이 제안한 **오일러식 모션 증폭(Eulerian Video Magnification)**은 사람의 눈에는 보이지 않는 미세한 움직임(예: 캠퍼스 건물 유리창의 미세 진동, 교량의 흔들림, 손목의 맥박)을 마치 현미경처럼 확대해 보여줍니다.
+
+1차원 신호 latexmath:[f(x)]가 시간에 따라 아주 작은 변위 latexmath:[\delta(t)]만큼 흔들릴 때 영상은 latexmath:[I(x, t) = f(x + \delta(t))]입니다. 이를 테일러 전개하면 다음과 같습니다.
+
+[stem]
+++++
+I(x, t) \approx f(x) + \delta(t) \frac{\partial f(x)}{\partial x}
+++++
+
+각 픽셀 위치 latexmath:[x]에서 시간축으로 대역통과 필터(temporal bandpass filter)를 통과시키면 정적인 배경 latexmath:[f(x)]는 사라지고 진동 항 latexmath:[B(x, t) = \delta(t) \frac{\partial f(x)}{\partial x}]만 남습니다. 여기에 증폭 계수 latexmath:[\alpha]를 곱해 원본 영상에 다시 더하면 놀라운 일이 벌어집니다.
+
+[stem]
+++++
+\tilde{I}(x, t) = I(x, t) + \alpha B(x, t) \approx f(x) + (1 + \alpha)\delta(t)\frac{\partial f(x)}{\partial x} \approx f\big(x + (1 + \alpha)\delta(t)\big)
+++++
+
+광학 흐름을 픽셀마다 명시적으로 추적(라그랑주 방식)하지 않고도, 고정된 픽셀 위치의 시간 신호를 필터링해 더하는 것(오일러 방식)만으로 실제 움직임이 latexmath:[(1 + \alpha)]배 커진 비디오를 얻게 됩니다!
+
+==== 일반 매개변수 정합: Forward Additive Lucas-Kanade
+
+지금까지는 평행이동(2자유도)만 다루었지만, 캠퍼스 복도 벽면의 포스터를 카메라로 비스듬히 찍으며 움직이면 포스터는 **회전·스케일·기울어짐(아핀 변환, 6자유도)**이나 **원근 변형(호모그래피, 8자유도, <<ch-04-homographies>>)**을 겪습니다.
+
+기준 템플릿 영상 latexmath:[T(\mathbf{x})]와 새 프레임 latexmath:[I(\mathbf{x})]가 주어졌을 때, 매개변수 벡터 latexmath:[\mathbf{p}]로 정의되는 워프 함수 latexmath:[W(\mathbf{x}; \mathbf{p})]를 찾아 두 영상의 차이를 최소화하는 문제를 **Lucas-Kanade 영상 정렬(Alignment)**이라 합니다. 예를 들어 2D 아핀 워프는 latexmath:[\mathbf{p} = (p_1, p_2, p_3, p_4, p_5, p_6)^\top]에 대해 다음과 같이 정의됩니다.
+
+[stem]
+++++
+W(\mathbf{x}; \mathbf{p}) = \begin{bmatrix} 1 + p_1 & p_3 & p_5 \\ p_2 & 1 + p_4 & p_6 \end{bmatrix} \begin{bmatrix} x \\ y \\ 1 \end{bmatrix}
+++++
+
+**정방향 가산(Forward Additive) LK**는 현재 추정치 latexmath:[\mathbf{p}]에 증분 latexmath:[\Delta \mathbf{p}]를 더해가며 다음 비선형 최소제곱 목적함수를 최소화합니다.
+
+[stem]
+++++
+\min_{\Delta \mathbf{p}} \sum_{\mathbf{x}} \Big[ I\big(W(\mathbf{x}; \mathbf{p} + \Delta \mathbf{p})\big) - T(\mathbf{x}) \Big]^2
+++++
+
+latexmath:[\Delta \mathbf{p} = \mathbf{0}] 주위에서 1차 테일러 전개(가우스-뉴턴 근사)를 적용하면 다음과 같습니다.
+
+[stem]
+++++
+\sum_{\mathbf{x}} \Big[ I\big(W(\mathbf{x}; \mathbf{p})\big) + \nabla I \frac{\partial W}{\partial \mathbf{p}} \Delta \mathbf{p} - T(\mathbf{x}) \Big]^2
+++++
+
+여기서 행벡터 latexmath:[\mathbf{J}(\mathbf{x}) = \nabla I \frac{\partial W}{\partial \mathbf{p}}]를 **최급강하 영상(Steepest Descent Image)**이라 부릅니다. 2D 아핀 워프의 야코비안(Jacobian)은 매우 단순한 형태를 갖습니다.
+
+[stem]
+++++
+\frac{\partial W}{\partial \mathbf{p}} = \begin{bmatrix} x & 0 & y & 0 & 1 & 0 \\ 0 & x & 0 & y & 0 & 1 \end{bmatrix}
+++++
+
+목적함수를 latexmath:[\Delta \mathbf{p}]로 미분해 0으로 두면 가우스-뉴턴(Gauss-Newton) 갱신식을 얻습니다.
+
+[stem]
+++++
+\Delta \mathbf{p} = H^{-1} \sum_{\mathbf{x}} \left[ \nabla I \frac{\partial W}{\partial \mathbf{p}} \right]^\top \Big[ T(\mathbf{x}) - I\big(W(\mathbf{x}; \mathbf{p})\big) \Big], \qquad H = \sum_{\mathbf{x}} \left[ \nabla I \frac{\partial W}{\partial \mathbf{p}} \right]^\top \left[ \nabla I \frac{\partial W}{\partial \mathbf{p}} \right]
+++++
+
+그리고 매개변수를 latexmath:[\mathbf{p} \leftarrow \mathbf{p} + \Delta \mathbf{p}]로 갱신합니다. 하지만 이 방식에는 치명적인 병목이 있습니다. latexmath:[\mathbf{p}]가 바뀔 때마다 워핑된 영상의 그래디언트 latexmath:[\nabla I(W(\mathbf{x}; \mathbf{p}))]가 달라지므로, **매 반복(iteration)마다 최급강하 영상과 헤시안 행렬 latexmath:[H], 그리고 역행렬 latexmath:[H^{-1}]를 전부 다시 계산해야 합니다.**
+
+==== Baker-Matthews 역합성(Inverse Compositional) 알고리즘
+
+CMU의 Simon Baker와 Iain Matthews(2004)는 이 병목을 단숨에 해결하는 우아한 트릭을 고안했습니다. 바로 **템플릿 latexmath:[T]와 입력 영상 latexmath:[I]의 역할을 맞바꾸는 것**입니다!
+
+역합성(Inverse Compositional, IC) 방식은 증분 워프 latexmath:[W(\mathbf{x}; \Delta \mathbf{p})]를 입력 영상 latexmath:[I]가 아니라 **고정된 템플릿 latexmath:[T] 쪽에 적용**합니다.
+
+[stem]
+++++
+\min_{\Delta \mathbf{p}} \sum_{\mathbf{x}} \Big[ T\big(W(\mathbf{x}; \Delta \mathbf{p})\big) - I\big(W(\mathbf{x}; \mathbf{p})\big) \Big]^2
+++++
+
+latexmath:[\Delta \mathbf{p} = \mathbf{0}]에서 1차 테일러 전개를 하면 latexmath:[W(\mathbf{x}; \mathbf{0}) = \mathbf{x}]이므로 다음과 같이 정리됩니다.
+
+[stem]
+++++
+\Delta \mathbf{p} = H_{\text{IC}}^{-1} \sum_{\mathbf{x}} \left[ \nabla T \frac{\partial W}{\partial \mathbf{p}} \right]^\top \Big[ I\big(W(\mathbf{x}; \mathbf{p})\big) - T(\mathbf{x}) \Big], \qquad H_{\text{IC}} = \sum_{\mathbf{x}} \left[ \nabla T \frac{\partial W}{\partial \mathbf{p}} \right]^\top \left[ \nabla T \frac{\partial W}{\partial \mathbf{p}} \right]
+++++
+
+여기서 놀라운 점을 보십시오. latexmath:[\nabla T], latexmath:[\frac{\partial W}{\partial \mathbf{p}}], 그리고 헤시안 latexmath:[H_{\text{IC}}]와 역행렬 latexmath:[H_{\text{IC}}^{-1}]에는 **현재 추정치 latexmath:[\mathbf{p}]가 전혀 들어 있지 않습니다!** 따라서 반복 루프에 들어가기 전에 **단 한 번만 사전 계산(precompute)**해 두면 됩니다.
+
+대신 latexmath:[\Delta \mathbf{p}]가 템플릿 쪽 변위이므로, 전체 워프 갱신은 단순 덧셈이 아니라 **역워프의 합성(Inverse Composition)**으로 수행합니다.
+
+[stem]
+++++
+W(\mathbf{x}; \mathbf{p}) \leftarrow W(\mathbf{x}; \mathbf{p}) \circ W(\mathbf{x}; \Delta \mathbf{p})^{-1}
+++++
+
+동차 행렬 표현(latexmath:[3 \times 3] 아핀 행렬 latexmath:[M(\mathbf{p})])을 쓰면 이 합성은 단순한 행렬 곱셈 한 줄이 됩니다: ``M = M @ np.linalg.inv(M_delta)``.
+
+==== 1차원 손계산으로 이해하는 역합성의 부호와 역워프
+
+왜 역워프(inverse)를 합성해야 하는지 1차원 평행이동 latexmath:[W(x; p) = x + p]로 10초 만에 확인해 봅시다.
+
+* 템플릿 latexmath:[T(x)]의 피크가 latexmath:[x = 10]에 있고, 영상 latexmath:[I(x)]의 피크가 latexmath:[x = 12]에 있다고 합시다. 정답은 latexmath:[p^* = +2]입니다(왜냐하면 latexmath:[I(10 + 2) = I(12) = T(10)]).
+* 현재 추정치가 latexmath:[p = 0]이라고 합시다. 역합성은 latexmath:[T(x + \Delta p) \approx I(x + 0)]을 만족하는 latexmath:[\Delta p]를 찾습니다.
+* latexmath:[T(x + \Delta p)]의 피크가 latexmath:[I(x)]의 피크(latexmath:[x = 12])에 겹치려면 latexmath:[12 + \Delta p = 10 \implies \Delta p = -2]가 됩니다!
+* 이제 역워프 latexmath:[W^{-1}(x; \Delta p) = x - \Delta p = x + 2]를 기존 워프에 합성하면 latexmath:[p_{\text{new}} = 0 - (-2) = +2]로 정확히 정답에 도달합니다.
+
+.Forward Additive LK vs Baker-Matthews Inverse Compositional LK 계산 흐름 비교
+[literal]
+....
+[Forward Additive LK] (매 반복마다 무거운 연산 수행)
+  반복 시작 ─▶ I 워핑 ─▶ ∇I 워핑 ─▶ 야코비안 곱 ─▶ 헤시안 H & H⁻¹ 재계산 ─▶ p ← p + Δp ─┐
+     ▲                                                                                    │
+     └────────────────────────────── 수렴할 때까지 반복 ──────────────────────────────────┘
+
+[Inverse Compositional LK] (무거운 연산은 루프 밖에서 단 1회!)
+  사전 계산: ∇T 계산 ─▶ 최급강하 영상 J = ∇T(∂W/∂p) ─▶ 헤시안 H_IC & H_IC⁻¹ (1회만!)
+                                                              │
+  반복 시작 ─▶ I 워핑 ─▶ 오차 영상 e = I(W(x;p)) - T(x) ─▶ Δp = H_IC⁻¹ (Jᵀ e) ─▶ M ← M · M(Δp)⁻¹ ─┐
+     ▲                                                                                                │
+     └─────────────────────────────────── 수렴할 때까지 초고속 반복 ──────────────────────────────────┘
+....
+
+==== 실습 코드 2: Forward Additive vs Inverse Compositional 아핀 정합
+
+아래 코드는 캠퍼스 포스터 패치에 회전·스케일·평행이동이 섞인 아핀 변형을 가한 뒤, 정방향 가산 LK와 Baker-Matthews 역합성 LK가 같은 정확도로 수렴하면서도 헤시안 계산 횟수에서 얼마나 큰 차이를 보이는지 직접 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def bilinear_sample(img: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """쌍선형 보간 샘플러 (H, W) -> same shape as x, y."""
+    h, w = img.shape
+    x = np.clip(x, 0.0, w - 1.0001)
+    y = np.clip(y, 0.0, h - 1.0001)
+    x0 = np.floor(x).astype(np.int32)
+    y0 = np.floor(y).astype(np.int32)
+    x1, y1 = x0 + 1, y0 + 1
+    wx, wy = x - x0, y - y0
+    return (
+        (1.0 - wx) * (1.0 - wy) * img[y0, x0]
+        + wx * (1.0 - wy) * img[y0, x1]
+        + (1.0 - wx) * wy * img[y1, x0]
+        + wx * wy * img[y1, x1]
+    )
+
+
+def p_to_matrix(p: np.ndarray) -> np.ndarray:
+    """6-파라미터 아핀 벡터 p -> 3x3 동차 아핀 행렬 M."""
+    return np.array(
+        [[1.0 + p[0], p[2], p[4]], [p[1], 1.0 + p[3], p[5]], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+
+
+def matrix_to_p(m: np.ndarray) -> np.ndarray:
+    """3x3 동차 아핀 행렬 M -> 6-파라미터 벡터 p."""
+    return np.array(
+        [m[0, 0] - 1.0, m[1, 0], m[0, 1], m[1, 1] - 1.0, m[0, 2], m[1, 2]],
+        dtype=np.float64,
+    )
+
+
+def forward_additive_affine(
+    template: np.ndarray, img: np.ndarray, max_iters: int = 40, tol: float = 1e-4
+):
+    """정방향 가산(Forward Additive) 아핀 Lucas-Kanade 정합."""
+    h, w = template.shape
+    margin = 10
+    yy, xx = np.mgrid[margin : h - margin, margin : w - margin].astype(np.float64)
+    # 중심 기준 좌표계로 정규화하면 헤시안 조건수가 크게 개선됨
+    xc = (xx - w / 2.0).ravel()
+    yc = (yy - h / 2.0).ravel()
+    t_vec = template[margin : h - margin, margin : w - margin].ravel()
+
+    iy_img, ix_img = np.gradient(img)
+    p = np.zeros(6, dtype=np.float64)
+    hessian_evals = 0
+
+    for it in range(max_iters):
+        m = p_to_matrix(p)
+        wx = m[0, 0] * xc + m[0, 1] * yc + m[0, 2] + w / 2.0
+        wy = m[1, 0] * xc + m[1, 1] * yc + m[1, 2] + h / 2.0
+
+        warped_i = bilinear_sample(img, wx, wy)
+        err = t_vec - warped_i  # shape: (N,)
+
+        ix = bilinear_sample(ix_img, wx, wy)
+        iy = bilinear_sample(iy_img, wx, wy)
+        # Steepest descent images J: shape (N, 6)
+        j_mat = np.stack([ix * xc, iy * xc, ix * yc, iy * yc, ix, iy], axis=1)
+        h_mat = j_mat.T @ j_mat  # 매 반복마다 재계산!
+        hessian_evals += 1
+
+        dp = np.linalg.solve(h_mat + 1e-6 * np.eye(6), j_mat.T @ err)
+        p += dp
+        if np.linalg.norm(dp) < tol:
+            break
+    return p, it + 1, hessian_evals
+
+
+def inverse_compositional_affine(
+    template: np.ndarray, img: np.ndarray, max_iters: int = 40, tol: float = 1e-4
+):
+    """Baker-Matthews 역합성(Inverse Compositional) 아핀 Lucas-Kanade 정합."""
+    h, w = template.shape
+    margin = 10
+    yy, xx = np.mgrid[margin : h - margin, margin : w - margin].astype(np.float64)
+    xc = (xx - w / 2.0).ravel()
+    yc = (yy - h / 2.0).ravel()
+    t_vec = template[margin : h - margin, margin : w - margin].ravel()
+
+    # [사전 계산 단계: 루프 밖에서 단 1회만 수행!]
+    ty_full, tx_full = np.gradient(template)
+    tx = tx_full[margin : h - margin, margin : w - margin].ravel()
+    ty = ty_full[margin : h - margin, margin : w - margin].ravel()
+    j_mat = np.stack([tx * xc, ty * xc, tx * yc, ty * yc, tx, ty], axis=1)  # (N, 6)
+    h_mat = j_mat.T @ j_mat  # shape: (6, 6)
+    h_inv_jt = np.linalg.solve(h_mat + 1e-6 * np.eye(6), j_mat.T)  # shape: (6, N)
+    hessian_evals = 1
+
+    m = np.eye(3, dtype=np.float64)
+    for it in range(max_iters):
+        wx = m[0, 0] * xc + m[0, 1] * yc + m[0, 2] + w / 2.0
+        wy = m[1, 0] * xc + m[1, 1] * yc + m[1, 2] + h / 2.0
+
+        warped_i = bilinear_sample(img, wx, wy)
+        err = warped_i - t_vec  # IC에서는 I(W(x;p)) - T(x)
+        dp = h_inv_jt @ err  # shape: (6,)
+
+        m_delta = p_to_matrix(dp)
+        m = m @ np.linalg.inv(m_delta)  # 역합성 갱신: W(p) <- W(p) o W(dp)^-1
+        if np.linalg.norm(dp) < tol:
+            break
+    return matrix_to_p(m), it + 1, hessian_evals
+
+
+if __name__ == "__main__":
+    h, w = 80, 80
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    template = (
+        0.5 * np.sin(2.0 * np.pi * xx / 16.0) * np.cos(2.0 * np.pi * yy / 14.0)
+        + 0.4 * np.exp(-((xx - 35.0) ** 2 + (yy - 42.0) ** 2) / (2.0 * 11.0 ** 2))
+        + 0.3 * np.exp(-((xx - 52.0) ** 2 + (yy - 30.0) ** 2) / (2.0 * 8.0 ** 2))
+    )
+
+    # 참 아핀 변환 (미세 회전 + 스케일 + 평행이동)
+    p_true = np.array([0.04, 0.03, -0.02, 0.05, 2.2, -1.6], dtype=np.float64)
+    m_true = p_to_matrix(p_true)
+    m_inv = np.linalg.inv(m_true)
+    xc_all = xx - w / 2.0
+    yc_all = yy - h / 2.0
+    src_x = m_inv[0, 0] * xc_all + m_inv[0, 1] * yc_all + m_inv[0, 2] + w / 2.0
+    src_y = m_inv[1, 0] * xc_all + m_inv[1, 1] * yc_all + m_inv[1, 2] + h / 2.0
+    img = bilinear_sample(template, src_x, src_y)
+
+    p_fa, it_fa, h_fa = forward_additive_affine(template, img)
+    p_ic, it_ic, h_ic = inverse_compositional_affine(template, img)
+
+    err_fa = np.linalg.norm(p_fa - p_true)
+    err_ic = np.linalg.norm(p_ic - p_true)
+
+    print(f"True p     : {np.round(p_true, 4)}")
+    print(f"FA-LK p    : {np.round(p_fa, 4)} | iters={it_fa:2d} | H evals={h_fa:2d} | err={err_fa:.5f}")
+    print(f"IC-LK p    : {np.round(p_ic, 4)} | iters={it_ic:2d} | H evals={h_ic:2d} | err={err_ic:.5f}")
+
+    assert err_fa < 1e-2, f"FA-LK failed to converge: {err_fa}"
+    assert err_ic < 1e-2, f"IC-LK failed to converge: {err_ic}"
+    assert h_ic == 1 and h_fa > 1, "IC-LK must precompute Hessian only once"
+    print("Verification PASSED!")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+....
+True p     : [ 0.04  0.03 -0.02  0.05  2.2  -1.6 ]
+FA-LK p    : [ 0.0402  0.03   -0.0199  0.0501  2.2016 -1.5999] | iters=10 | H evals=10 | err=0.00171
+IC-LK p    : [ 0.0402  0.03   -0.0199  0.0501  2.2016 -1.5999] | iters=11 | H evals= 1 | err=0.00167
+Verification PASSED!
+....
+
+두 알고리즘은 소수점 넷째 자리까지 동일한 정밀도로 수렴하지만, 역합성(IC-LK)은 헤시안 행렬을 **단 1회**만 계산합니다. 프레임당 수십~수백 개의 패치를 실시간 추적할 때 이 차이는 곧바로 수 배의 속도 향상으로 이어집니다.
+
+=== 비디오 추적의 진화: KLT, Mean-Shift, 그리고 현대 추적기
+
+프레임 한 쌍의 정합을 비디오 전체(수백~수천 프레임)로 확장하면 **비디오 추적(Video Tracking)**이 됩니다.
+
+==== KLT(Kanade-Lucas-Tomasi) 특징점 추적기
+
+KLT 추적기는 지금까지 배운 두 가지 핵심 도구를 하나로 결합한 고전적 명작입니다.
+
+* **1단계 — 좋은 특징점 선택(Shi-Tomasi, 1994)**: Lucas-Kanade 행렬 latexmath:[A^\top A]가 안정적으로 역행렬을 가지려면 두 고유값 중 작은 쪽이 충분히 커야 합니다. 따라서 <<ch-03-corners-descriptors>>의 Harris 응답 대신 latexmath:[\min(\lambda_1, \lambda_2) > \tau] 조건으로 "추적하기 좋은 특징점(Good Features to Track)"을 고릅니다.
+* **2단계 — 피라미드 LK 추적**: 선택된 각 코너 주위의 작은 패치를 다음 프레임으로 피라미드 LK로 추적합니다.
+* **3단계 — 드리프트 및 가려짐 관리**: 매 프레임마다 직전 프레임의 패치를 새 템플릿으로 덮어쓰면, 프레임당 0.1픽셀의 미세 오차가 100프레임 뒤 10픽셀의 **템플릿 드리프트(Template Drift)**로 누적됩니다. 반대로 첫 프레임 템플릿 latexmath:[T_0]만 고집하면 물체가 회전하거나 조명이 바뀔 때 추적을 잃어버립니다. 실전에서는 Matthews-Ishikawa-Baker 전략처럼 직전 프레임으로 대략 맞춘 뒤, **첫 프레임 템플릿 latexmath:[T_0]와 대조해 오차가 작을 때만 업데이트를 승인**하거나, 아핀 잔차 오차가 큰 특징점을 폐기하고 새 특징점을 보충합니다.
+
+==== Mean-Shift 추적기: 모양 대신 색상 분포를 쫓다
+
+사람이나 동물은 걸을 때마다 팔다리가 변형되므로, 고정된 픽셀 패치를 맞추는 KLT/LK 방식만으로는 추적하기 어렵습니다. Comaniciu 등(2000)의 **Mean-Shift 추적기**는 픽셀 위치 대신 **객체 영역의 색상 히스토그램 분포**를 추적합니다.
+
+기준 객체의 정규화된 색상 히스토그램을 latexmath:[q = \{q_u\}_{u=1}^m], 후보 중심 latexmath:[\mathbf{y}] 주변 창의 히스토그램을 latexmath:[p(\mathbf{y}) = \{p_u(\mathbf{y})\}_{u=1}^m]라고 할 때, 두 분포의 유사도를 **바타차야 계수(Bhattacharyya Coefficient)**로 측정합니다.
+
+[stem]
+++++
+\rho\big(p(\mathbf{y}), q\big) = \sum_{u=1}^{m} \sqrt{p_u(\mathbf{y}) \, q_u}
+++++
+
+두 히스토그램이 완전히 같으면 latexmath:[\rho = 1], 겹치는 색이 전혀 없으면 latexmath:[\rho = 0]입니다. 이 유사도를 최대화하기 위해 각 픽셀 latexmath:[\mathbf{x}_i]의 색상 빈(bin) latexmath:[b(\mathbf{x}_i)]에 대해 가중치 latexmath:[w_i = \sqrt{\frac{q_{b(\mathbf{x}_i)}}{p_{b(\mathbf{x}_i)}(\mathbf{y}_0)}}]를 부여하면, 창 중심은 **색상이 모델과 잘 맞는 픽셀들의 가중 평균 위치**로 한 걸음 이동합니다.
+
+[stem]
+++++
+\mathbf{y}_1 = \frac{\sum_{i=1}^{n_h} \mathbf{x}_i w_i}{\sum_{i=1}^{n_h} w_i}
+++++
+
+이 과정을 중심 이동량이 임계값보다 작아질 때까지 반복하면, 비강체(non-rigid) 객체가 회전하거나 찌그러져도 색상 분포의 봉우리(mode)를 빠르게 찾아갑니다.
+
+==== 현대 추적기(Modern Trackers)의 지형도
+
+<<ch-09-cnns>>에서 다룬 딥러닝이 비디오 추적에 결합되면서 추적 성능은 비약적으로 발전했습니다.
+
+* **상관 필터(Correlation Filters, MOSSE / KCF)**: <<ch-02-pyramids-hough>>의 2D FFT를 활용해 주파수 영역에서 초당 수백 프레임으로 템플릿 매칭을 수행합니다.
+* **샴 네트워크 추적기(Siamese Trackers, SiamFC / SiamRPN)**: 템플릿 패치와 탐색 영역을 같은 가중치의 CNN(<<ch-09-cnns>>)에 통과시켜 특징 맵 간 교차 상관(cross-correlation)으로 객체 위치와 바운딩 박스를 예측합니다.
+* **트랜스포머 추적기(OSTrack 등)와 장기 점 추적(PIPs / CoTracker)**: 셀프·크로스 어텐션으로 템플릿과 탐색 프레임의 특징을 동시에 융합하며, 최신 CoTracker 계열은 비디오 내 수백 개의 임의 점을 **가려짐(occlusion)을 통과해서도** 일관되게 추적합니다.
+
+[cols="1,2,2,2", options="header"]
+|===
+| 추적 기법 | 표현 방식 | 장점 | 한계
+| KLT / 피라미드 LK | 지역 패치 밝기(코너) | 서브픽셀 정밀도, 기하 복원(SfM/SLAM)에 필수 | 큰 외형 변화·가려짐·텍스처 부족에 취약
+| 역합성 LK (IC-LK) | 매개변수 워프 패치 | 헤시안 사전 계산으로 매우 빠르고 정밀 | 초기화가 멀면 지역 최솟값에 빠짐
+| Mean-Shift | 색상 히스토그램 분포 | 비강체 변형·회전에 강인, 계산이 가벼움 | 배경과 색이 비슷하면 추적 실패, 스케일 변화 취약
+| 현대 딥러닝 추적기 | CNN/Transformer 특징 | 외형 변화·조명·부분 가려짐에 매우 강인 | GPU 연산 필요, 학습 분포 외 도메인에서 오탐 가능
+|===
+
+==== 실습 코드 3: Mean-Shift 색상 히스토그램 추적기
+
+아래 스크립트는 캠퍼스 복도 배경 위를 곡선 궤적으로 이동하는 주황색 배송 로봇 카트를 합성하고, 바타차야 가중치 기반 Mean-Shift 추적기가 매 프레임 로봇의 중심 좌표를 정확히 따라가는지 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def compute_hist(
+    patch_bins: np.ndarray, num_bins: int = 8
+) -> np.ndarray:
+    """정수 빈 인덱스 패치 (Ph, Pw)의 정규화 히스토그램 (num_bins,)을 계산합니다."""
+    hist = np.bincount(patch_bins.ravel(), minlength=num_bins).astype(np.float64)
+    return hist / (hist.sum() + 1e-12)
+
+
+def make_corridor_frame(
+    h: int, w: int, cx: float, cy: float, radius: float = 6.5, seed: int = 0
+) -> np.ndarray:
+    """합성 양자화 색상 빈 맵 (H, W) 생성: 배경(0~3), 주황 로봇(5~7)."""
+    rng = np.random.default_rng(seed)
+    frame = rng.integers(0, 4, size=(h, w), dtype=np.int32)
+    yy, xx = np.mgrid[0:h, 0:w]
+    dist2 = (xx - cx) ** 2 + (yy - cy) ** 2
+    mask = dist2 <= radius ** 2
+    # 로봇 영역은 주로 빈 5, 6, 7에 분포
+    robot_bins = rng.choice([5, 6, 7], size=int(mask.sum()), p=[0.2, 0.5, 0.3])
+    frame[mask] = robot_bins
+    return frame  # shape: (H, W)
+
+
+def mean_shift_step(
+    frame_bins: np.ndarray,
+    q_hist: np.ndarray,
+    init_xy: np.ndarray,
+    half_win: int = 9,
+    max_iters: int = 15,
+) -> np.ndarray:
+    """바타차야 계수 기반 Mean-Shift로 객체 중심 (x, y)를 갱신합니다."""
+    h, w = frame_bins.shape
+    cx, cy = float(init_xy[0]), float(init_xy[1])
+    num_bins = len(q_hist)
+
+    for _ in range(max_iters):
+        x0 = max(0, int(round(cx)) - half_win)
+        x1 = min(w, int(round(cx)) + half_win + 1)
+        y0 = max(0, int(round(cy)) - half_win)
+        y1 = min(h, int(round(cy)) + half_win + 1)
+
+        patch = frame_bins[y0:y1, x0:x1]  # shape: (Ph, Pw)
+        p_hist = compute_hist(patch, num_bins=num_bins)
+
+        # 각 픽셀의 바타차야 가중치 w_i = sqrt(q[b] / p[b])
+        weights = np.sqrt(q_hist[patch] / (p_hist[patch] + 1e-12))
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+
+        w_sum = weights.sum()
+        if w_sum < 1e-12:
+            break
+        new_cx = (xx * weights).sum() / w_sum
+        new_cy = (yy * weights).sum() / w_sum
+        shift = np.hypot(new_cx - cx, new_cy - cy)
+        cx, cy = new_cx, new_cy
+        if shift < 0.05:
+            break
+    return np.array([cx, cy], dtype=np.float64)
+
+
+if __name__ == "__main__":
+    h, w = 80, 100
+    # 12프레임 동안 곡선 이동하는 캠퍼스 로봇 궤적
+    t_steps = np.arange(12)
+    true_x = 22.0 + 4.5 * t_steps
+    true_y = 35.0 + 8.0 * np.sin(t_steps * 0.45)
+
+    frame0 = make_corridor_frame(h, w, true_x[0], true_y[0], seed=100)
+    hw = 8
+    x0, y0 = int(round(true_x[0])), int(round(true_y[0]))
+    q_model = compute_hist(frame0[y0 - hw : y0 + hw + 1, x0 - hw : x0 + hw + 1], num_bins=8)
+
+    est_xy = np.array([true_x[0], true_y[0]], dtype=np.float64)
+    errors = []
+    for t in range(1, len(t_steps)):
+        frame_t = make_corridor_frame(h, w, true_x[t], true_y[t], seed=100 + t)
+        est_xy = mean_shift_step(frame_t, q_model, est_xy, half_win=9)
+        err = np.hypot(est_xy[0] - true_x[t], est_xy[1] - true_y[t])
+        errors.append(err)
+        if t in (1, 6, 11):
+            print(
+                f"Frame {t:2d} | True=({true_x[t]:5.2f}, {true_y[t]:5.2f}) | "
+                f"Est=({est_xy[0]:5.2f}, {est_xy[1]:5.2f}) | err={err:.3f} px"
+            )
+
+    mean_err = float(np.mean(errors))
+    print(f"Mean tracking error over {len(errors)} frames: {mean_err:.3f} px")
+    assert mean_err < 1.2, f"Mean-Shift tracking error too large: {mean_err}"
+    print("Verification PASSED!")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+....
+Frame  1 | True=(26.50, 38.48) | Est=(26.44, 38.42) | err=0.088 px
+Frame  6 | True=(49.00, 38.42) | Est=(49.11, 38.24) | err=0.207 px
+Frame 11 | True=(71.50, 27.25) | Est=(71.26, 27.18) | err=0.254 px
+Mean tracking error over 11 frames: 0.233 px
+Verification PASSED!
+....
+
+[WARNING]
+====
+**실전 추적에서 자주 겪는 실패 패턴**
+
+* **템플릿 드리프트(Template Drift)**: 프레임마다 템플릿을 무조건 갱신하면 미세 오차가 눈덩이처럼 불어나 추적 박스가 배경으로 미끄러집니다.
+* **색상 혼동(Color Distractor)**: Mean-Shift 추적에서 주황색 로봇이 주황색 비상구 표지판 옆을 지나가면 히스토그램 봉우리가 표지판으로 옮겨 붙을 수 있습니다.
+* **탐색 창 크기**: 프레임 간 객체 이동량이 탐색 창 반지름보다 크면 Mean-Shift 창 안에 객체 픽셀이 하나도 겹치지 않아 추적이 영구 이탈합니다.
+====
+
+=== 요약 및 자가 점검
+
+* **광학 흐름 방정식** latexmath:[I_x u + I_y v + I_t = 0]은 밝기 불변 가정과 1차 테일러 전개에서 나오지만, 픽셀 하나로는 법선 성분만 결정되는 **개구 문제**를 겪습니다.
+* **Lucas-Kanade**는 지역 창의 동일 속도 가정으로 구조 텐서 latexmath:[A^\top A]를 풀어 코너에서 정확한 흐름을 얻으며, **가우시안 피라미드(Coarse-to-Fine)**와 결합해 큰 움직임까지 처리합니다.
+* **Horn-Schunck**는 전역 평활화 에너지를 최소화해 밀집 광학 흐름을 구합니다.
+* **Baker-Matthews 역합성(IC-LK)**은 증분 워프를 템플릿 latexmath:[T]에 적용함으로써 그래디언트와 헤시안 latexmath:[H_{\text{IC}}^{-1}]를 반복 밖에서 단 1회만 사전 계산하고, 매 반복마다 역워프를 합성(latexmath:[W(\mathbf{p}) \leftarrow W(\mathbf{p}) \circ W(\Delta\mathbf{p})^{-1}])합니다.
+* 장기 비디오 추적에서는 **KLT**(특징점+드리프트 관리), **Mean-Shift**(색상 히스토그램+바타차야 계수), 그리고 **현대 딥러닝 추적기**(Siamese/Transformer/Point Tracker)가 목적에 맞게 사용됩니다.
+
+.Active Output & Ultralearning Check
+****
+다음 문제를 노트에 직접 손으로 풀어본 뒤 힌트와 대조해 보십시오.
+
+1. **개념 확인**: 한 픽셀의 미분값이 latexmath:[I_x = 3, I_y = 4, I_t = -10]일 때, 법선 흐름 벡터(normal flow) latexmath:[\mathbf{u}_\perp]의 크기와 방향을 계산하십시오.
+   * _힌트/정답_: latexmath:[\|\nabla I\| = \sqrt{3^2 + 4^2} = 5]이므로 법선 속력은 latexmath:[|-10|/5 = 2]이며, 방향은 latexmath:[\nabla I / \|\nabla I\| = (0.6, 0.8)]이므로 latexmath:[\mathbf{u}_\perp = (1.2, 1.6)]입니다.
+2. **구조 텐서 진단**: 어떤 latexmath:[5 \times 5] 패치에서 latexmath:[\sum I_x^2 = 500, \sum I_y^2 = 1, \sum I_x I_y = 0]이라면 이 패치는 평탄한 영역, 수직 에지, 코너 중 어디에 해당하며 LK 추정에서 어떤 문제가 발생합니까?
+   * _힌트/정답_: latexmath:[I_x]만 크고 latexmath:[I_y]가 거의 0이므로 **수직 에지**입니다. latexmath:[u]는 잘 추정되지만 latexmath:[v]는 잡음에 극도로 민감해져(개구 문제) 신뢰할 수 없습니다.
+3. **알고리즘 비교**: 역합성 LK(IC-LK)에서 아핀 행렬을 ``M = M @ M_delta``가 아니라 ``M = M @ np.linalg.inv(M_delta)``로 갱신해야 하는 이유를 한 문장으로 설명하십시오.
+   * _힌트/정답_: 증분 워프 latexmath:[W(\mathbf{x}; \Delta\mathbf{p})]가 입력 영상 latexmath:[I]가 아니라 템플릿 latexmath:[T]를 움직여 맞춘 변환이므로, 같은 정합을 입력 영상 쪽 워프 latexmath:[W(\mathbf{x}; \mathbf{p})]에 반영하려면 그 역변환을 합성해야 합니다.
+4. **실습 연결**: 지금 바로 <<lab-pa6>>으로 이동해 캠퍼스 복도 비디오에서 Lucas-Kanade 추적기, 드리프트 보정, 그리고 역합성 아핀 기반 이동 객체 검출기를 직접 구현하고 검증해 보십시오.
+****

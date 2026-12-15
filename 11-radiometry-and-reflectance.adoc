@@ -1,0 +1,392 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-11-radiometry]]
+== 복사측정과 반사 모델 (Radiometry and Reflectance)
+
+****
+.이 장의 학습 목표
+* 영상의 픽셀 밝기가 단순한 "색깔 숫자"가 아니라, 광원·표면 재질·카메라 렌즈가 만들어 내는 물리량임을 이해합니다.
+* 입체각(Solid Angle), 복사선속(Radiant Flux), 복사조도(Irradiance), 복사휘도(Radiance)의 정의와 단위를 구분합니다.
+* 렌즈 영상 형성 방정식을 통해 픽셀 밝기와 장면 복사휘도의 비례 관계 및 자연 비네팅(latexmath:[\cos^4\alpha]) 현상을 유도합니다.
+* 양방향 반사 분포 함수(BRDF)의 3가지 물리 법칙을 익히고, 람베르트(Lambertian), 정반사(Specular), 퐁(Phong) / 블린-퐁(Blinn-Phong) 반사 모델을 NumPy로 직접 렌더링합니다.
+* 카메라의 비선형 응답 함수(감마 보정)가 물리 기반 비전 알고리즘에 미치는 영향을 파악하고 선형화(Linearization)의 필요성을 이해합니다.
+****
+
+앞선 <<ch-05-camera-epipolar>>과 <<ch-06-stereo>>에서는 "장면의 3차원 점이 카메라 센서의 **어디(Where)**에 맺히는가?"라는 **기하학(Geometry)** 문제를 풀었습니다.
+이제 시선을 완전히 돌려 **복사측정(Radiometry)**의 세계로 들어갑니다.
+복사측정이 던지는 질문은 단 하나입니다.
+
+> **"그 픽셀은 왜 하필 그만큼 밝은가(How bright)?"**
+
+캠퍼스 비전 랩(Campus Vision Lab) 시나리오로 돌아가 봅시다.
+캠퍼스 광장에 서 있는 **무광 석고 조각상**과 **유광 청동 조각상**을 같은 오후 햇빛 아래서 촬영했습니다.
+두 조각상은 모양이 똑같아도 사진 속 밝기 분포가 전혀 다릅니다.
+석고 조각상은 햇빛을 정면으로 받는 쪽에서 완만하게 밝아지는 반면, 청동 조각상은 특정 각도에서만 눈부신 하이라이트(Specular Highlight)가 번쩍입니다.
+더 나아가, 복도 끝 형광등에서 2배 멀어진 벽면 포스터는 밝기가 절반이 아니라 **4분의 1**로 떨어집니다.
+이 장에서는 빛 에너지의 이동과 표면 반사의 물리학을 정식화하여, 다음 장(<<ch-12-photometric-stereo>>)에서 빛의 음영만으로 3차원 표면 법선을 복원할 토대를 마련합니다.
+
+=== 빛의 기하학: 입체각(Solid Angle)
+
+빛은 3차원 공간의 모든 방향으로 퍼져 나갑니다.
+2차원 평면에서 각도를 호의 길이와 반지름의 비(latexmath:[\theta = s / r], 단위: 라디안 rad)로 재듯, 3차원 공간에서 "얼마나 넓은 방향의 원뿔을 차지하는가"를 재는 척도가 **입체각(Solid Angle, latexmath:[\omega])**입니다.
+
+.일상 비유: 손전등 빛의 원뿔
+****
+어두운 복도에서 손전등을 벽에 비출 때, 손전등에서 나오는 빛줄기 원뿔이 반지름 1 m인 가상 구면 위에 만들어 내는 "빛 얼룩의 넓이"가 바로 입체각입니다.
+손전등과 벽 사이 거리가 2배 멀어지면 벽에 생기는 원의 면적은 4배 커지지만, 원뿔의 벌어진 정도(입체각)는 변하지 않습니다.
+****
+
+반지름 latexmath:[r]인 구면 위에서 미소 면적 latexmath:[dA]가 이루는 미소 입체각 latexmath:[d\omega]는 단위 구면으로 투영한 면적으로 정의하며, 단위는 **스테라디안(steradian, sr)**입니다.
+만약 면적 요소 latexmath:[dA]가 시선 방향과 각도 latexmath:[\theta]만큼 기울어져 있다면, 시선 방향에 수직인 유효 단면적(Foreshortened Area)은 latexmath:[dA \cos\theta]가 됩니다.
+
+[stem]
+++++
+d\omega = \frac{dA \cos\theta}{r^2} \quad [\text{sr}]
+++++
+
+반지름 latexmath:[r]인 완전한 구의 표면적이 latexmath:[4\pi r^2]이므로, 전 공간의 입체각은 latexmath:[4\pi\ \text{sr}]이고, 평면 위 반구(Hemisphere)의 입체각은 latexmath:[2\pi\ \text{sr}]입니다.
+
+.작은 숫자 손계산: 캠퍼스 포스터가 카메라에 만드는 입체각
+****
+캠퍼스 복도 벽에 붙은 가로 0.2 m, 세로 0.2 m 크기의 작은 표지판(면적 latexmath:[A = 0.04\ \text{m}^2])을 거리 latexmath:[r = 2\ \text{m}]에서 바라본다고 가정합니다.
+
+* **정면으로 바라볼 때**(latexmath:[\theta = 0^\circ], latexmath:[\cos 0^\circ = 1]):
++
+[stem]
+++++
+\Delta\omega \approx \frac{0.04 \times 1}{2^2} = 0.01\ \text{sr}
+++++
+* **latexmath:[60^\circ] 비스듬히 바라볼 때**(latexmath:[\cos 60^\circ = 0.5]):
++
+[stem]
+++++
+\Delta\omega \approx \frac{0.04 \times 0.5}{2^2} = 0.005\ \text{sr}
+++++
+
+표지판의 실제 면적은 그대로지만, 비스듬히 볼수록 카메라 시야에서 차지하는 입체각이 절반으로 줄어듭니다.
+****
+
+=== 복사측정의 4대 핵심 물리량
+
+빛을 정량적으로 다루려면 4가지 물리량을 정확히 구분해야 합니다.
+처음에는 용어가 낯설지만, "빗방울(광자)이 떨어지는 양"으로 비유하면 직관적으로 정리됩니다.
+
+[cols="2,1,2,2,3", options="header"]
+|===
+| 물리량 (영문) | 기호 | 정의 | SI 단위 | 일상 비유 (빗방울)
+
+| 복사선속 (Radiant Flux)
+| latexmath:[\Phi]
+| 단위 시간당 통과하는 빛 에너지
+| latexmath:[\text{W}] (J/s)
+| 1초 동안 창문을 통과하는 총 빗방울 수
+
+| 복사강도 (Radiant Intensity)
+| latexmath:[I]
+| 점광원에서 단위 입체각당 방출되는 선속, latexmath:[d\Phi / d\omega]
+| latexmath:[\text{W}/\text{sr}]
+| 특정 방향 원뿔로 뿜어 나오는 분수 물줄기 세기
+
+| 복사조도 (Irradiance)
+| latexmath:[E]
+| 단위 표면적에 **도달하는** 선속, latexmath:[d\Phi / dA]
+| latexmath:[\text{W}/\text{m}^2]
+| 바닥 1 latexmath:[\text{m}^2]에 떨어지는 초당 빗방울 수
+
+| 복사휘도 (Radiance)
+| latexmath:[L]
+| 단위 투영 면적·단위 입체각당 선속, latexmath:[\frac{d^2\Phi}{d\omega\, dA \cos\theta}]
+| latexmath:[\text{W}/(\text{sr}\cdot\text{m}^2)]
+| 특정 방향에서 날아오는 단일 광선의 "진하기"
+|===
+
+이 가운데 컴퓨터 비전에서 가장 중요한 두 개념은 **복사조도(latexmath:[E])**와 **복사휘도(latexmath:[L])**입니다.
+
+* **복사조도(Irradiance, latexmath:[E])**는 표면에 **들어오는(입사하는) 빛의 총량**을 나타냅니다. 복사강도 latexmath:[I]인 점광원이 거리 latexmath:[r]만큼 떨어져 있고 표면 법선과 각도 latexmath:[\theta_i]를 이룬다면, 표면에 도달하는 복사조도는 다음과 같습니다.
++
+[stem]
+++++
+E = \frac{I \cos\theta_i}{r^2}
+++++
++
+이 식에는 두 가지 중요한 물리 법칙이 함께 들어 있습니다.
+첫째, **역제곱 법칙(Inverse-Square Law)**으로 광원에서 거리가 2배 멀어지면 복사조도가 latexmath:[1/4]이 됩니다.
+둘째, **람베르트 코사인 법칙(Foreshortening)**으로 빛이 비스듬히 들어올수록 같은 양의 빛이 더 넓은 면적에 퍼지므로 단위 면적당 에너지가 latexmath:[\cos\theta_i]배로 줄어듭니다.
+
+* **복사휘도(Radiance, latexmath:[L])**는 **광선(Ray) 하나가 실어 나르는 밝기**입니다.
+복사휘도의 가장 놀라운 성질은 진공이나 투명한 공기 중에서 **거리에 따라 변하지 않는다(Invariant along a ray)**는 점입니다.
+벽면 포스터에서 1 m 떨어져 보든 10 m 떨어져 보든 포스터가 갑자기 어두워지지 않는 이유가 바로 이것입니다.
+거리가 10배 멀어지면 한 픽셀에 들어오는 광선 다발의 입체각은 latexmath:[1/100]로 줄어들지만, 동시에 그 한 픽셀이 바라보는 벽면의 실제 면적이 100배 넓어져 두 효과가 정확히 상쇄되기 때문입니다.
+
+=== 카메라 렌즈는 빛을 어떻게 픽셀로 바꾸는가?
+
+이제 장면의 한 표면 조각(latexmath:[dA_o])에서 나온 복사휘도 latexmath:[L]이 얇은 렌즈(지름 latexmath:[d], 초점거리 latexmath:[f])를 거쳐 카메라 센서 조각(latexmath:[dA_i])에 도달하는 과정을 살펴봅시다.
+
+.개념 흐름 도식: 장면 복사휘도(L)에서 영상 복사조도(E_img)로
+[literal]
+....
+  장면 표면 dA_o           렌즈 (지름 d, 초점거리 f)           센서 화소 dA_i
+  +-----------+                 /\                           +----------+
+  | Radiance  | --- 각도 alpha /  \ --- 광축과 각도 alpha ---> |Irradiance|
+  |     L     |               |    |                         |  E_img   |
+  +-----------+                \  /                          +----------+
+                                \/
+      <--------- 거리 z --------><--------- 거리 f --------->
+....
+
+기하광학에서 광축과 각도 latexmath:[\alpha]를 이루는 방향의 미소 표면 latexmath:[dA_o]와 센서 화소 latexmath:[dA_i]의 면적 비율, 그리고 렌즈가 바라보는 입체각을 결합해 정리하면 유명한 **혼의 영상 복사조도 방정식(Horn's Image Irradiance Equation)**을 얻습니다.
+
+[stem]
+++++
+E_{\text{img}} = L \cdot \frac{\pi}{4} \left(\frac{d}{f}\right)^2 \cos^4 \alpha
+++++
+
+이 식이 입문자에게 알려 주는 실전 통찰은 세 가지입니다.
+
+1. **선형 비례성**: 렌즈와 시야각이 고정되어 있다면 센서 화소에 떨어지는 복사조도 latexmath:[E_{\text{img}}]는 장면 복사휘도 latexmath:[L]에 정확히 비례합니다. 즉, 카메라 픽셀은 장면의 복사휘도를 측정하는 계측기입니다.
+2. **조리개(F-number) 효과**: latexmath:[f/d]를 F-값(F-number, latexmath:[N = f/d])이라고 합니다. 조리개 지름 latexmath:[d]를 2배 키우면(예: F/4에서 F/2로) 센서 밝기는 4배 밝아집니다.
+3. **자연 비네팅(Natural Vignetting)**: 광축에서 벗어난 영상 가장자리(latexmath:[\alpha > 0])는 latexmath:[\cos^4\alpha]만큼 급격히 어두워집니다. 예를 들어 화각 가장자리에서 latexmath:[\alpha = 30^\circ]이면 latexmath:[\cos^4 30^\circ = (\sqrt{3}/2)^4 = 9/16 = 0.5625]로, 중심부 대비 밝기가 약 56%까지 떨어집니다.
+
+아래 스크립트는 캠퍼스 포스터의 입체각·복사조도 손계산을 검증하고, 광각 렌즈 센서 평면에서 발생하는 자연 비네팅(latexmath:[\cos^4\alpha]) 분포를 NumPy로 시뮬레이션합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def compute_radiometry_and_vignetting() -> None:
+    # 1. 입체각 및 역제곱 복사조도 검증 (캠퍼스 표지판 예제)
+    area = 0.2 * 0.2  # m^2
+    distance = 2.0    # m
+    intensity = 100.0 # W/sr (점광원 복사강도)
+
+    for deg in (0.0, 60.0):
+        rad = np.deg2rad(deg)
+        solid_angle = area * np.cos(rad) / (distance ** 2)
+        irradiance = intensity * np.cos(rad) / (distance ** 2)
+        print(f"입사각 {deg:4.1f}도 -> 입체각: {solid_angle:.4f} sr, 복사조도: {irradiance:5.2f} W/m^2")
+
+    # 2. 센서 평면의 자연 비네팅 (cos^4 alpha) 계산
+    # 센서 크기: 24 mm x 36 mm (풀프레임), 초점거리 f = 24 mm, 조리개 지름 d = 12 mm (F/2)
+    h_px, w_px = 5, 7
+    f_mm, d_mm = 24.0, 12.0
+    xs = np.linspace(-18.0, 18.0, w_px)  # (W,)
+    ys = np.linspace(-12.0, 12.0, h_px)  # (H,)
+    X, Y = np.meshgrid(xs, ys)           # (H, W), (H, W)
+
+    # 광축과의 각도 alpha: cos(alpha) = f / sqrt(x^2 + y^2 + f^2)
+    cos_alpha = f_mm / np.sqrt(X**2 + Y**2 + f_mm**2)  # (H, W)
+    scene_radiance = 10.0  # 균일한 장면 복사휘도 L [W/(sr*m^2)]
+    lens_factor = (np.pi / 4.0) * (d_mm / f_mm) ** 2
+    e_img = scene_radiance * lens_factor * (cos_alpha ** 4)  # (H, W)
+
+    center_val = e_img[h_px // 2, w_px // 2]
+    corner_val = e_img[0, 0]
+    corner_deg = np.rad2deg(np.arccos(cos_alpha[0, 0]))
+
+    print(f"\n센서 격자 shape: {e_img.shape}")
+    print(f"렌즈 계수 (pi/4)*(d/f)^2: {lens_factor:.4f}")
+    print(f"중심 화소 복사조도: {center_val:.4f} W/m^2 (alpha = 0.0도)")
+    print(f"모서리 화소 복사조도: {corner_val:.4f} W/m^2 (alpha = {corner_deg:.1f}도)")
+    print(f"모서리/중심 밝기 비율 (cos^4 alpha): {corner_val / center_val:.4f}")
+
+
+if __name__ == "__main__":
+    compute_radiometry_and_vignetting()
+----
+
+[예상 출력 및 정상 기준]
+
+* 입사각 ``0.0도``에서 입체각 ``0.0100 sr``, 복사조도 ``25.00 W/m^2``가 출력되고, ``60.0도``에서 정확히 절반인 ``0.0050 sr``, ``12.50 W/m^2``가 출력되어야 합니다.
+* 풀프레임 24 mm 광각 렌즈 모서리(``alpha`` 약 ``42.0도``)에서 ``cos^4 alpha`` 비율은 약 ``0.3046``으로 중심부 대비 약 30% 수준까지 자연 비네팅이 발생함을 확인할 수 있습니다.
+
+=== 표면은 빛을 어떻게 반사하는가?: BRDF
+
+표면에 복사조도 latexmath:[dE_i]가 도달했을 때, 그 빛이 어느 방향으로 얼마나 강하게 튀어나갈지는 전적으로 표면의 물리적 재질에 달려 있습니다.
+이를 수학적으로 일반화한 함수가 **양방향 반사 분포 함수(BRDF, Bidirectional Reflectance Distribution Function)**입니다.
+
+표면 위의 한 점에서 법선 벡터 latexmath:[\mathbf{n}]을 기준으로, 입사 방향을 구면좌표 latexmath:[(\theta_i, \phi_i)], 반사(관측) 방향을 latexmath:[(\theta_r, \phi_r)]라 할 때 BRDF는 다음과 같이 정의합니다.
+
+[stem]
+++++
+f_r(\theta_i, \phi_i; \theta_r, \phi_r) = \frac{dL_r(\theta_r, \phi_r)}{dE_i(\theta_i, \phi_i)} = \frac{dL_r(\theta_r, \phi_r)}{L_i(\theta_i, \phi_i)\cos\theta_i\,d\omega_i} \quad [\text{sr}^{-1}]
+++++
+
+물리적으로 타당한 모든 BRDF는 세 가지 기본 법칙을 반드시 만족합니다.
+
+1. **비음수성(Non-negativity)**: 빛을 반사할 때 음의 에너지를 만들 수 없으므로 항상 latexmath:[f_r(\omega_i, \omega_r) \ge 0]입니다.
+2. **헬름홀츠 가역성(Helmholtz Reciprocity)**: 광원과 카메라의 위치를 서로 맞바꾸어도 반사율은 똑같습니다. 즉 latexmath:[f_r(\omega_i, \omega_r) = f_r(\omega_r, \omega_i)]입니다.
+3. **에너지 보존(Energy Conservation)**: 표면이 스스로 빛을 만들어 내지 않는 한, 반구 전체로 반사되는 총 에너지는 입사 에너지를 넘을 수 없습니다.
++
+[stem]
+++++
+\int_{\Omega} f_r(\omega_i, \omega_r)\cos\theta_r\,d\omega_r \le 1
+++++
+
+==== 1. 람베르트 반사(Lambertian / Diffuse Reflectance)
+
+무광 석고 조각상, 분필, 종이 포스터처럼 미세 표면이 거칠어 빛을 모든 방향으로 균일하게 흩뿌리는 이상적인 재질을 **람베르트 표면(Lambertian Surface)**이라고 합니다.
+람베르트 표면은 **어느 각도에서 바라보든 복사휘도(밝기)가 동일**하므로, BRDF가 입사·반사 각도와 무관한 상수가 됩니다.
+
+[stem]
+++++
+f_r^{\text{Lambert}} = \frac{\rho}{\pi}
+++++
+
+여기서 latexmath:[\rho \in [0, 1\]]는 표면의 **알베도(Albedo)**로, 입사 빛 중 흡수되지 않고 반사되는 비율을 뜻합니다(검은 아스팔트는 약 0.05, 흰 석고는 약 0.85).
+분모에 latexmath:[\pi]가 붙는 이유는 반구 적분 latexmath:[\int_0^{2\pi}\int_0^{\pi/2} \cos\theta_r \sin\theta_r\,d\theta_r\,d\phi_r = \pi]를 상쇄하여 에너지 보존(latexmath:[\rho \le 1])을 만족시키기 위함입니다.
+
+세기 latexmath:[L_0]인 평행광이 단위 벡터 latexmath:[\mathbf{l}] 방향에서 비출 때, 단위 법선 latexmath:[\mathbf{n}]을 가진 람베르트 표면의 복사휘도는 다음처럼 놀랍도록 간결해집니다.
+
+[stem]
+++++
+L_r = \frac{\rho}{\pi} L_0 \max(0, \mathbf{n} \cdot \mathbf{l})
+++++
+
+==== 2. 정반사(Specular)와 퐁 / 블린-퐁 모델
+
+거울처럼 매끄러운 표면은 입사각과 반사각이 같은 단 하나의 정반사 방향 latexmath:[\mathbf{r}]로만 빛을 보냅니다.
+단위 벡터 latexmath:[\mathbf{n}]과 latexmath:[\mathbf{l}]이 주어졌을 때 정반사 벡터는 다음과 같습니다.
+
+[stem]
+++++
+\mathbf{r} = 2(\mathbf{n} \cdot \mathbf{l})\mathbf{n} - \mathbf{l}
+++++
+
+현실의 유광 청동 조각상이나 플라스틱은 거울처럼 완벽하지 않고, 정반사 방향 latexmath:[\mathbf{r}] 주변으로 부드러운 광택(하이라이트)이 퍼집니다.
+이를 표현하는 대표적인 경험적 모델이 **퐁(Phong)** 모델과 **블린-퐁(Blinn-Phong)** 모델입니다.
+
+* **퐁 반사 모델**: 카메라 시선 단위 벡터 latexmath:[\mathbf{v}]와 정반사 벡터 latexmath:[\mathbf{r}]의 내적을 광택 지수(Shininess) latexmath:[p]로 거듭제곱합니다.
++
+[stem]
+++++
+L_r^{\text{Phong}} = k_d \max(0, \mathbf{n} \cdot \mathbf{l}) + k_s \max(0, \mathbf{r} \cdot \mathbf{v})^p
+++++
+* **블린-퐁 모델**: 입사 방향 latexmath:[\mathbf{l}]과 시선 방향 latexmath:[\mathbf{v}]의 이등분 벡터(Halfway Vector) latexmath:[\mathbf{h} = \frac{\mathbf{l} {plus} \mathbf{v}}{\|\mathbf{l} {plus} \mathbf{v}\|}]를 사용하여 latexmath:[\max(0, \mathbf{n} \cdot \mathbf{h})^{p'}]로 계산합니다. latexmath:[\mathbf{r}]을 매번 계산하지 않아도 되어 빠르고, 미세면(Microfacet) 물리 해석과도 잘 맞습니다.
+
+.작은 숫자 손계산: 석고(무광) vs 청동(유광) 한 점의 밝기 비교
+****
+표면 법선이 latexmath:[\mathbf{n} = [0, 0, 1\]^\top]이고, 광원이 latexmath:[\mathbf{l} = [0, \frac{1}{\sqrt{2}}, \frac{1}{\sqrt{2}}\]^\top] (latexmath:[45^\circ] 위쪽)에서 비추고 있습니다.
+
+1. 정반사 벡터를 구하면 latexmath:[\mathbf{n}\cdot\mathbf{l} = \frac{1}{\sqrt{2}} \approx 0.707]이므로:
++
+[stem]
+++++
+\mathbf{r} = 2\left(\frac{1}{\sqrt{2}}\right)[0, 0, 1]^\top - \left[0, \frac{1}{\sqrt{2}}, \frac{1}{\sqrt{2}}\right]^\top = \left[0, -\frac{1}{\sqrt{2}}, \frac{1}{\sqrt{2}}\right]^\top
+++++
+2. 카메라가 정반사 방향과 일치하는 latexmath:[\mathbf{v} = \mathbf{r}] 위치에서 바라본다면 latexmath:[\mathbf{r}\cdot\mathbf{v} = 1.0]입니다.
+   - **무광 석고**(latexmath:[k_d = 0.8, k_s = 0.0]): latexmath:[L_r = 0.8 \times 0.707 = 0.566]. 카메라를 어디로 옮겨도 0.566입니다.
+   - **유광 청동**(latexmath:[k_d = 0.3, k_s = 0.7, p = 32]): 정반사 방향에서는 latexmath:[L_r = 0.3 \times 0.707 + 0.7 \times 1^{32} = 0.912]로 강하게 빛나지만, 카메라를 정면(latexmath:[\mathbf{v} = [0, 0, 1\]^\top])으로만 옮겨도 latexmath:[\mathbf{r}\cdot\mathbf{v} = 0.707], latexmath:[0.707^{32} \approx 0.000015]가 되어 하이라이트가 사라지고 latexmath:[0.212]로 어두워집니다.
+****
+
+=== 카메라 응답 함수(CRF)와 감마 보정
+
+물리 방정식이 예측하는 값은 선형(Linear) 복사조도 latexmath:[E_{\text{img}}]이지만, 우리가 스마트폰이나 DSLR에서 저장한 일반 JPEG/PNG 파일의 픽셀값은 선형 값이 아닙니다.
+카메라 내부의 **카메라 응답 함수(Camera Response Function, CRF)**가 노출 시간 latexmath:[\Delta t]와 비선형 톤 매핑(대표적으로 sRGB 감마 인코딩, latexmath:[\gamma \approx 2.2])을 적용하기 때문입니다.
+
+[stem]
+++++
+I_{\text{sRGB}} \approx \left(\text{clip}(E_{\text{img}} \cdot \Delta t,\ 0,\ 1)\right)^{1 / 2.2}
+++++
+
+[WARNING]
+====
+**감마 인코딩된 JPEG 픽셀을 물리 방정식에 그대로 넣지 마십시오!**
+
+사람의 눈은 어두운 영역의 밝기 변화에 더 민감하므로, sRGB는 선형 밝기 ``0.218``을 대략 ``0.50`` (``128/255``)에 저장합니다.
+만약 sRGB 픽셀값을 선형화(``I_linear = (I_srgb / 255.0) ** 2.2``)하지 않은 채 <<ch-12-photometric-stereo>>의 포토메트릭 스테레오나 선형 블렌딩에 넣으면, 표면 법선 각도가 심각하게 왜곡됩니다.
+물리 기반 비전에서는 항상 **RAW 영상**을 사용하거나, 최소한 **역감마 보정(Linearization)**을 먼저 수행해야 합니다.
+====
+
+이제 구(Sphere) 형태의 가상 캠퍼스 조각상에 람베르트, 퐁, 블린-퐁 반사 모델을 적용해 렌더링하고, 선형 밝기와 감마 인코딩 밝기의 차이 및 람베르트 BRDF의 에너지 보존을 수치 적분으로 확인해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def render_sphere_brdf(size: int = 128) -> None:
+    # 1. 단위 반구(Hemisphere) 법선 맵 생성: (H, W, 3)
+    lin = np.linspace(-1.0, 1.0, size)
+    X, Y = np.meshgrid(lin, -lin)  # y축 위쪽을 양(+)으로 설정
+    r2 = X**2 + Y**2
+    mask = r2 <= 1.0               # (H, W) bool
+    Z = np.sqrt(np.clip(1.0 - r2, 0.0, 1.0))
+
+    normals = np.stack([X, Y, Z], axis=-1)  # (H, W, 3), 구 내부는 단위 벡터
+
+    # 2. 광원 방향 l 과 시선 방향 v (정면 카메라)
+    l_vec = np.array([0.4, 0.5, 0.7681], dtype=np.float64)
+    l_vec /= np.linalg.norm(l_vec)
+    v_vec = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+    # 내적 계산: (H, W)
+    ndotl = np.clip(np.sum(normals * l_vec, axis=-1), 0.0, 1.0)
+
+    # 정반사 벡터 r = 2(n.l)n - l : (H, W, 3)
+    r_vec = 2.0 * ndotl[..., None] * normals - l_vec
+    rdotv = np.clip(np.sum(r_vec * v_vec, axis=-1), 0.0, 1.0)
+
+    # 블린-퐁 이등분 벡터 h = (l + v) / ||l + v||
+    h_vec = l_vec + v_vec
+    h_vec /= np.linalg.norm(h_vec)
+    ndoth = np.clip(np.sum(normals * h_vec, axis=-1), 0.0, 1.0)
+
+    # 3. 세 가지 재질 렌더링 (선형 복사휘도)
+    lambert = (0.8 * ndotl) * mask
+    phong = (0.3 * ndotl + 0.7 * (rdotv ** 32)) * mask
+    blinn_phong = (0.3 * ndotl + 0.7 * (ndoth ** 64)) * mask
+
+    # 4. 감마 인코딩(sRGB 근사)과 비교
+    lambert_srgb = np.power(np.clip(lambert, 0.0, 1.0), 1.0 / 2.2)
+
+    print(f"법선 맵 shape: {normals.shape}, 유효 픽셀 수: {int(mask.sum())}")
+    print(f"[석고 Lambertian]   평균 밝기: {lambert[mask].mean():.4f}, 최대 밝기: {lambert[mask].max():.4f}")
+    print(f"[청동 Phong p=32]   평균 밝기: {phong[mask].mean():.4f}, 최대 밝기: {phong[mask].max():.4f}")
+    print(f"[청동 Blinn p'=64]  평균 밝기: {blinn_phong[mask].mean():.4f}, 최대 밝기: {blinn_phong[mask].max():.4f}")
+    print(f"[선형 vs sRGB 평균] 선형={lambert[mask].mean():.4f} -> 감마 인코딩={lambert_srgb[mask].mean():.4f}")
+
+    # 5. 람베르트 BRDF 에너지 보존 수치 적분 검증: int (rho/pi) cos(theta) sin(theta) dtheta dphi == rho
+    rho = 0.8
+    theta = np.linspace(0.0, np.pi / 2.0, 2000)
+    phi_integral = 2.0 * np.pi
+    integrand = (rho / np.pi) * np.cos(theta) * np.sin(theta)
+    # NumPy 1.x/2.x 모두 호환되는 사다리꼴 수치 적분
+    total_reflected = phi_integral * 0.5 * np.sum((integrand[:-1] + integrand[1:]) * np.diff(theta))
+    print(f"\n[에너지 보존 검증] 설정 알베도={rho:.4f}, 반구 수치 적분={total_reflected:.6f}")
+    assert np.isclose(total_reflected, rho, atol=1e-5)
+
+
+if __name__ == "__main__":
+    render_sphere_brdf()
+----
+
+[예상 출력 및 정상 기준]
+
+* ``[석고 Lambertian]``의 최대 밝기는 ``0.8000`` 부근(latexmath:[\mathbf{n} \approx \mathbf{l}] 지점)이며, ``[청동 Phong]``과 ``[청동 Blinn]``은 하이라이트 지점에서 ``0.95``~``1.00``에 가까운 높은 피크를 보이지만 구 전체 평균 밝기는 무광 석고보다 낮게 나타납니다.
+* 감마 인코딩 적용 시 평균 밝기가 선형 값(``~0.32``)에서 ``~0.55`` 이상으로 크게 부풀어 오르는 현상을 확인할 수 있습니다.
+* ``[에너지 보존 검증]``의 반구 수치 적분 값이 설정 알베도 ``0.800000``과 소수점 5자리 이상 일치하며 ``assert``를 통과합니다.
+
+=== 요약 및 자가 점검
+
+이 장에서는 이미지 픽셀의 밝기를 물리적으로 설명하는 복사측정과 반사 모델을 다루었습니다.
+
+* **입체각(sr)**은 3차원 공간의 방향 원뿔 크기를 재며, **복사조도(latexmath:[E])**는 표면에 들어오는 에너지, **복사휘도(latexmath:[L])**는 광선을 따라 보존되는 밝기입니다.
+* **혼의 영상 복사조도 방정식**에 따라 센서 밝기는 장면 복사휘도에 비례하고, 광축에서 벗어날수록 latexmath:[\cos^4\alpha] 비율로 자연 비네팅이 일어납니다.
+* **BRDF**는 비음수성·헬름홀츠 가역성·에너지 보존을 만족하며, 람베르트 모델(latexmath:[\rho/\pi])은 시점 독립적인 난반사를, 퐁/블린-퐁 모델은 시점 의존적인 정반사 하이라이트를 표현합니다.
+* 물리 기반 컴퓨터 비전에서는 감마 인코딩된 픽셀을 반드시 **선형 복사휘도**로 되돌려 사용해야 합니다.
+
+****
+.Active Output & Ultralearning Check
+1. **[손계산 퀴즈]** 점광원에서 1 m 떨어진 벽면 포스터의 복사조도가 latexmath:[40\ \text{W}/\text{m}^2]입니다. 벽면을 광원에서 2 m 거리로 옮기고 latexmath:[60^\circ] 기울이면 복사조도는 얼마가 될까요?
+2. **[개념 점검]** 멀리 떨어져 있는 건물 벽면이 가까이서 볼 때보다 특별히 어두워 보이지 않는 이유를 복사휘도(Radiance)와 입체각 개념으로 한 문장으로 설명해 보십시오.
+3. **[실습 확장]** 위 ``render_sphere_brdf`` 스크립트에서 시선 벡터 ``v_vec``를 ``[0.3, 0.0, 0.9539]``로 옮겨 보십시오. ``lambert`` 영상과 ``phong`` 영상 중 어느 쪽이 변하고 어느 쪽이 그대로인지 확인하십시오.
+
+* **힌트 및 정답**:
+  - 1번: 역제곱 법칙(latexmath:[1/2^2 = 1/4])과 코사인 법칙(latexmath:[\cos 60^\circ = 1/2])이 동시에 작용해 latexmath:[40 \times \frac{1}{4} \times \frac{1}{2} = 5\ \text{W}/\text{m}^2]입니다.
+  - 2번: 거리가 멀어져 렌즈로 들어오는 입체각이 latexmath:[1/r^2]로 줄어드는 만큼, 한 픽셀이 포괄하는 벽면의 면적이 latexmath:[r^2]배 커져 상쇄되므로 광선당 복사휘도 latexmath:[L]이 일정하게 유지됩니다.
+  - 3번: 람베르트 반사는 시점 ``v_vec``에 무관하므로 동일하고, 퐁/블린-퐁 모델의 하이라이트 위치가 이동합니다.
+  - 다음 장 <<ch-12-photometric-stereo>>에서는 이 람베르트 반사 방정식을 거꾸로 풀어, 사진 밝기만으로 조각상의 3차원 표면 법선과 깊이를 복원합니다.
+****

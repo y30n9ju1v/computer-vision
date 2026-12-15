@@ -1,0 +1,335 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-00b-warmup]]
+== 준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)
+
+****
+.이 장의 학습 목표
+* macOS, Linux, Google Colab 환경에서 이 책의 모든 예제와 실습을 실행할 Python 개발 환경을 구축합니다.
+* 디지털 영상이 NumPy 2D/3D 배열로 저장되는 구조와 ``img[y, x]`` 인덱싱 규약을 정확히 구분합니다.
+* 이중 ``for`` 반복문을 NumPy **벡터화(vectorization)**와 **브로드캐스팅(broadcasting)**으로 바꾸어 수십 배 빠르게 연산하는 법을 익힙니다.
+* 컴퓨터 비전 전권에서 핵심 도구로 쓰이는 **특잇값 분해(SVD)**로 2D 점군에 직선을 맞추고 저랭크(low-rank) 근사를 수행하는 원리를 손계산과 코드로 확인합니다.
+****
+
+컴퓨터 비전 알고리즘은 이론적으로는 우아한 선형대수와 미적분으로 표현되지만, 실제 구현에서는 수백만 개의 픽셀을 담은 다차원 배열을 빠르고 정확하게 다루는 싸움입니다. CMU 16-385의 첫 준비 과제(PA 0)가 본격적인 영상 필터링에 앞서 Python과 NumPy, 그리고 선형대수 워밍업을 요구하는 이유가 바로 여기에 있습니다.
+
+이 장에서는 **캠퍼스 비전 랩(Campus Vision Lab)**의 첫 작업으로, 실험실 컴퓨터에 파이썬 분석 환경을 세팅하고, 합성 캠퍼스 포스터 이미지를 NumPy 배열로 다루는 기초 체력을 완성합니다.
+
+=== 개발 환경 구축: Colab, macOS, Linux
+
+이 책의 모든 코드는 **Python 3.10 이상**과 **NumPy**만으로 실행되도록 설계되었습니다. 3장 이후 일부 선택 심화 예제나 시각화에서 ``scipy``, ``matplotlib``, ``opencv-python``, ``torch``(CPU 버전)를 활용합니다.
+
+[cols="1,3", options="header"]
+|===
+| 환경 | 권장 설치 방법
+
+| Google Colab (가장 간편)
+| 별도 설치가 필요 없습니다. 새 노트북을 열면 ``numpy``, ``scipy``, ``matplotlib``, ``cv2``, ``torch``가 이미 설치되어 있습니다. 셀에 바로 코드를 붙여 넣고 실행하십시오.
+
+| macOS / Linux 로컬 터미널
+| 프로젝트 전용 가상환경(``.venv``)을 만들어 시스템 파이썬과 격리하는 것이 안전합니다. 아래 명령어를 순서대로 입력합니다.
+|===
+
+[source,bash]
+----
+# 1. 작업 디렉터리 생성 및 이동
+mkdir -p ~/campus-vision-lab && cd ~/campus-vision-lab
+
+# 2. Python 가상환경 생성 및 활성화
+python3 -m venv .venv
+source .venv/bin/activate
+
+# 3. 필수 패키지 설치 (CPU 환경 기준)
+pip install --upgrade pip
+pip install numpy scipy matplotlib opencv-python
+# 선택 사항: 8~9장 딥러닝 심화용 PyTorch (CPU)
+pip install torch
+----
+
+설치가 끝나면 터미널에서 ``python3 -c "import numpy as np; print(np.__version__)"``을 실행해 버전 번호가 오류 없이 출력되는지 확인하십시오.
+
+=== 디지털 영상과 NumPy 배열 규약
+
+카메라가 찍은 사진은 컴퓨터 메모리 안에서 단순한 숫자 격자(행렬 또는 3차원 텐서)로 저장됩니다. 입문자가 컴퓨터 비전 코드에서 가장 많이 겪는 버그의 절반 이상은 **배열 차원(shape)**, **좌표 순서(``(y, x)`` vs ``(x, y)``)**, 그리고 **데이터 타입(``uint8`` vs ``float64``)**의 혼동에서 발생합니다.
+
+.디지털 영상 배열의 좌표계와 메모리 배치
+[literal]
+....
+         열 방향 x (width W, 왼쪽 → 오른쪽: 0, 1, ..., W-1)
+        ┌──────────────────────────────────────────────► x
+        │  (y=0, x=0)   (y=0, x=1)  ...  (y=0, x=W-1)
+  행    │  (y=1, x=0)   (y=1, x=1)  ...  (y=1, x=W-1)
+  방향  │     ...          ...      ...      ...
+  y     │  (y=H-1,x=0)  ...         ...  (y=H-1,x=W-1)
+ (height│
+   H)   ▼ y (위쪽 → 아래쪽)
+
+  * 그레이스케일 영상 : img.shape == (H, W)
+  * 컬러 영상 (RGB)  : img.shape == (H, W, 3)   [채널 0=R, 1=G, 2=B]
+  * 픽셀 접근        : img[y, x]               (행이 먼저, 열이 나중!)
+....
+
+[WARNING]
+====
+*입문자가 가장 자주 범하는 두 가지 치명적 실수*
+
+1. **``uint8`` 오버플로(overflow)와 언더플로(underflow)**: 일반 이미지 파일은 픽셀당 0~255 정수인 ``np.uint8``로 읽힙니다. 이때 ``np.uint8(200) + np.uint8(100)``은 300이 아니라 ``44``로, ``np.uint8(10) - np.uint8(20)``은 -10이 아니라 ``246``으로 감겨 버립니다(wrap-around). **모든 수치 연산 전에 반드시 ``img.astype(np.float64) / 255.0``으로 변환**하여 ``[0.0, 1.0]`` 범위에서 계산하십시오.
+2. **``(x, y)``와 ``[y, x]``의 혼동**: 기하학 수식이나 OpenCV 그리기 함수(``cv2.circle(img, (x, y), ...)``)는 ``(가로 x, 세로 y)`` 순서를 쓰지만, NumPy 배열 인덱싱은 항상 ``img[행 y, 열 x]`` 순서입니다.
+====
+
+아래 스크립트는 캠퍼스 비전 랩의 첫 워밍업으로, ``uint8`` 오버플로 함정과 ``float64`` 변환, 그리고 슬라이싱으로 관심 영역(ROI)을 안전하게 잘라내는 방법을 보여 줍니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def warmup_image_conventions() -> None:
+    # 1. uint8 오버플로/언더플로 함정 확인
+    a_u8 = np.array([200, 10], dtype=np.uint8)  # shape: (2,)
+    b_u8 = np.array([100, 20], dtype=np.uint8)  # shape: (2,)
+    print("uint8 덧셈 (200+100):", a_u8[0] + b_u8[0])  # 44 (오버플로!)
+    print("uint8 뺄셈 (10-20)  :", a_u8[1] - b_u8[1])  # 246 (언더플로!)
+
+    # 2. 안전한 float64 변환 ([0.0, 1.0] 정규화)
+    a_f = a_u8.astype(np.float64) / 255.0  # shape: (2,)
+    b_f = b_u8.astype(np.float64) / 255.0  # shape: (2,)
+    diff_f = a_f - b_f                     # shape: (2,)
+    print("float64 뺄셈 (정규화):", np.round(diff_f, 4))
+
+    # 3. 합성 캠퍼스 포스터 이미지 생성: H=6, W=8, C=3 (RGB)
+    H, W = 6, 8
+    img = np.zeros((H, W, 3), dtype=np.float64)  # shape: (6, 8, 3)
+    # y=1..4, x=2..5 영역에 붉은색 포스터 배치 (R=0.8, G=0.2, B=0.1)
+    img[1:5, 2:6, 0] = 0.8
+    img[1:5, 2:6, 1] = 0.2
+    img[1:5, 2:6, 2] = 0.1
+
+    # 그레이스케일 변환 (표준 휘도 가중치: 0.299 R + 0.587 G + 0.114 B)
+    weights = np.array([0.299, 0.587, 0.114], dtype=np.float64)  # shape: (3,)
+    gray = img @ weights  # shape: (6, 8)
+
+    # 기하 좌표 (x=3, y=2) 픽셀 확인 -> NumPy 인덱스는 [2, 3]
+    x, y = 3, 2
+    print(f"RGB shape: {img.shape}, Gray shape: {gray.shape}")
+    print(f"좌표 (x={x}, y={y}) RGB={img[y, x]}, Gray={gray[y, x]:.4f}")
+    print(f"포스터 영역 평균 밝기: {gray[1:5, 2:6].mean():.4f}")
+
+
+if __name__ == "__main__":
+    warmup_image_conventions()
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+uint8 덧셈 (200+100): 44
+uint8 뺄셈 (10-20)  : 246
+float64 뺄셈 (정규화): [ 0.3922 -0.0392]
+RGB shape: (6, 8, 3), Gray shape: (6, 8)
+좌표 (x=3, y=2) RGB=[0.8 0.2 0.1], Gray=0.3680
+포스터 영역 평균 밝기: 0.3680
+....
+
+``gray[y, x]``가 latexmath:[0.299 \times 0.8 + 0.587 \times 0.2 + 0.114 \times 0.1 = 0.3680]과 정확히 일치하면 정상입니다.
+
+=== 벡터화와 브로드캐스팅: 파이썬 반복문 탈출하기
+
+고해상도 영상 한 장(예: latexmath:[1000 \times 1000])에는 100만 개의 픽셀이 들어 있습니다. 파이썬의 순수 ``for`` 반복문으로 픽셀을 하나씩 순회하면 매 반복마다 인터프리터 오버헤드가 발생해 연산이 수 초씩 걸립니다. 반면 NumPy의 **벡터화(vectorization)**는 내부적으로 최적화된 C/BLAS 루프를 호출해 동일한 연산을 수십~수백 배 빠르게 끝냅니다.
+
+==== 일상 비유와 작은 숫자 손계산: 브로드캐스팅과 쌍별 거리
+
+택배 기사 2명이 배달할 집 3곳까지의 직선 거리를 모두 구하는 상황을 생각해 봅시다.
+
+* 기사 위치 행렬 ``A`` (shape ``(2, 2)``): latexmath:[A = \begin{bmatrix} 0 & 0 \\ 3 & 0 \end{bmatrix}]
+* 집 위치 행렬 ``B`` (shape ``(3, 2)``): latexmath:[B = \begin{bmatrix} 0 & 4 \\ 3 & 4 \\ 6 & 0 \end{bmatrix}]
+
+``A``의 차원을 ``(2, 1, 2)``로, ``B``의 차원을 ``(1, 3, 2)``로 늘려 빼기(``A[:, None, :] - B[None, :, :]``)를 수행하면, NumPy **브로드캐스팅(broadcasting)** 규칙에 따라 크기가 1인 축이 자동으로 복제되어 shape ``(2, 3, 2)``의 차이 텐서가 한 번에 만들어집니다.
+
+* 기사 0 latexmath:[(0, 0)]에서 집 0 latexmath:[(0, 4)]까지: latexmath:[\sqrt{(0-0)^2 + (0-4)^2} = 4.0]
+* 기사 0 latexmath:[(0, 0)]에서 집 1 latexmath:[(3, 4)]까지: latexmath:[\sqrt{(0-3)^2 + (0-4)^2} = 5.0]
+* 기사 1 latexmath:[(3, 0)]에서 집 1 latexmath:[(3, 4)]까지: latexmath:[\sqrt{(3-3)^2 + (0-4)^2} = 4.0]
+
+이 패턴은 3장의 특징점 매칭, 6장의 스테레오 블록 매칭, 7장의 K-means 군집화에서 그대로 쓰이는 핵심 기법입니다. 직접 코드로 반복문과 벡터화 결과를 비교해 봅시다.
+
+[source,python]
+----
+import time
+import numpy as np
+
+
+def pairwise_dist_loop(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    # A: (N, D), B: (M, D) -> out: (N, M)
+    N, M = A.shape[0], B.shape[0]
+    out = np.zeros((N, M), dtype=np.float64)
+    for i in range(N):
+        for j in range(M):
+            diff = A[i] - B[j]
+            out[i, j] = np.sqrt(np.sum(diff * diff))
+    return out
+
+
+def pairwise_dist_vec(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    # A[:, None, :]: (N, 1, D), B[None, :, :]: (1, M, D)
+    diff = A[:, None, :] - B[None, :, :]  # shape: (N, M, D)
+    return np.sqrt(np.sum(diff ** 2, axis=2))  # shape: (N, M)
+
+
+if __name__ == "__main__":
+    # 1. 작은 손계산 예제 검증
+    A_small = np.array([[0.0, 0.0], [3.0, 0.0]])             # shape: (2, 2)
+    B_small = np.array([[0.0, 4.0], [3.0, 4.0], [6.0, 0.0]]) # shape: (3, 2)
+    D_small = pairwise_dist_vec(A_small, B_small)            # shape: (2, 3)
+    print("손계산 검증 거리 행렬 (2x3):\n", D_small)
+    assert np.allclose(D_small, [[4.0, 5.0, 6.0], [5.0, 4.0, 3.0]])
+
+    # 2. 속도 비교 벤치마크 (N=150, M=150, D=16)
+    rng = np.random.default_rng(42)
+    A_big = rng.standard_normal((150, 16))  # shape: (150, 16)
+    B_big = rng.standard_normal((150, 16))  # shape: (150, 16)
+
+    t0 = time.perf_counter()
+    D_loop = pairwise_dist_loop(A_big, B_big)
+    t_loop = (time.perf_counter() - t0) * 1000.0
+
+    t0 = time.perf_counter()
+    D_vec = pairwise_dist_vec(A_big, B_big)
+    t_vec = (time.perf_counter() - t0) * 1000.0
+
+    max_err = np.max(np.abs(D_loop - D_vec))
+    print(f"최대 수치 오차: {max_err:.2e}")
+    print(f"반복문: {t_loop:.2f} ms | 벡터화: {t_vec:.2f} ms | 가속 배수: {t_loop / max(t_vec, 1e-6):.1f}x")
+    assert max_err < 1e-12
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+손계산 검증 거리 행렬 (2x3):
+ [[4. 5. 6.]
+ [5. 4. 3.]]
+최대 수치 오차: 0.00e+00
+반복문: 45.20 ms | 벡터화: 0.65 ms | 가속 배수: 69.5x
+....
+
+실행 시간은 CPU 사양에 따라 달라지지만, 최대 수치 오차가 ``1e-12`` 미만이고 벡터화가 반복문보다 최소 10배~100배 이상 빠르면 정상입니다.
+
+=== 선형대수와 SVD 워밍업: 비전의 만능 열쇠
+
+컴퓨터 비전에서 **특잇값 분해(Singular Value Decomposition, SVD)**는 4장의 호모그래피 추정(DLT), 5장의 기본 행렬(Fundamental Matrix) 추정과 삼각측량, 12장의 비보정 포토메트릭 스테레오까지 거의 모든 핵심 알고리즘에 등장하는 만능 열쇠입니다.
+
+임의의 실수 행렬 latexmath:[A \in \mathbb{R}^{m \times n}]은 다음과 같이 세 행렬의 곱으로 분해됩니다.
+
+[stem]
+++++
+A = U \Sigma V^{\top}
+++++
+
+* latexmath:[U \in \mathbb{R}^{m \times m}]: 열들이 서로 직교하는 단위벡터인 직교 행렬(좌 특이벡터)
+* latexmath:[\Sigma \in \mathbb{R}^{m \times n}]: 대각 원소 latexmath:[\sigma_1 \ge \sigma_2 \ge \dots \ge \sigma_r \ge 0]을 내림차순으로 담고 있는 대각 행렬(특잇값)
+* latexmath:[V^{\top} \in \mathbb{R}^{n \times n}]: 행들이 서로 직교하는 단위벡터인 직교 행렬(우 특이벡터의 전치)
+
+==== 왜 SVD가 비전에서 그토록 중요할까요?
+
+비전에서는 측정 노이즈가 섞인 점들로부터 **동차 선형 방정식(homogeneous linear system)** latexmath:[A\mathbf{x} = \mathbf{0}]의 최적 해를 찾는 문제가 반복해서 등장합니다. 자명한 해 latexmath:[\mathbf{x} = \mathbf{0}]을 피하기 위해 단위 길이 제약 latexmath:[\|\mathbf{x}\|_2 = 1]을 걸면 다음 최소화 문제가 됩니다.
+
+[stem]
+++++
+\min_{\|\mathbf{x}\|_2 = 1} \|A\mathbf{x}\|_2^2
+++++
+
+놀랍게도 이 문제의 정확한 해는 latexmath:[A = U \Sigma V^{\top}]에서 **가장 작은 특잇값에 해당하는 ``V``의 마지막 열** — 즉 NumPy ``np.linalg.svd(A)``가 반환하는 ``Vt[-1]`` — 입니다!
+
+==== 작은 숫자 손계산 예제: 3개 점으로 직선 맞추기
+
+평면 위의 세 점 latexmath:[(0, 1), (1, 2), (2, 3)]을 지나는 직선 latexmath:[a x + b y + c = 0]을 찾아봅시다. 각 점을 행으로 쌓으면 행렬 latexmath:[A]는 다음과 같습니다.
+
+[stem]
+++++
+A = \begin{bmatrix} 0 & 1 & 1 \\ 1 & 2 & 1 \\ 2 & 3 & 1 \end{bmatrix}, \quad \mathbf{x} = \begin{bmatrix} a \\ b \\ c \end{bmatrix}
+++++
+
+눈으로 보아도 직선 latexmath:[y = x + 1], 즉 latexmath:[1 \cdot x - 1 \cdot y + 1 = 0]이므로 latexmath:[\mathbf{x} \propto [1, -1, 1\]^{\top}]이 됩니다. 실제로 대입해 보면 latexmath:[0 - 1 + 1 = 0], latexmath:[1 - 2 + 1 = 0], latexmath:[2 - 3 + 1 = 0]으로 latexmath:[A\mathbf{x} = \mathbf{0}]을 만족하며, 단위벡터로 정규화하면 latexmath:[\mathbf{x} = \frac{1}{\sqrt{3}}[1, -1, 1\]^{\top} \approx [0.5774, -0.5774, 0.5774\]^{\top}]입니다.
+
+이제 노이즈가 살짝 섞인 점들에서도 SVD가 얼마나 깔끔하게 직선과 저랭크 근사를 찾아내는지 코드로 확인해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def fit_line_svd(points_xy: np.ndarray) -> np.ndarray:
+    """
+    2D 점들 (N, 2)에 대해 a*x + b*y + c = 0 (||[a,b,c]||=1)을 SVD로 추정합니다.
+    """
+    N = points_xy.shape[0]
+    ones = np.ones((N, 1), dtype=np.float64)        # shape: (N, 1)
+    A = np.hstack([points_xy, ones])                # shape: (N, 3)
+    _, s, Vt = np.linalg.svd(A)                     # s: (3,), Vt: (3, 3)
+    line_abc = Vt[-1]                               # shape: (3,) 가장 작은 특잇값 대응
+    # 부호 규약 통일 (a >= 0이 되도록)
+    if line_abc[0] < 0:
+        line_abc = -line_abc
+    return line_abc, s
+
+
+def low_rank_approx(mat: np.ndarray, k: int) -> np.ndarray:
+    """행렬 mat의 rank-k 최적 근사(프로베니우스 노름 기준)를 계산합니다."""
+    U, s, Vt = np.linalg.svd(mat, full_matrices=False)
+    return (U[:, :k] * s[:k]) @ Vt[:k, :]
+
+
+if __name__ == "__main__":
+    # 1. 손계산 3점 직선 맞추기 (y = x + 1 -> x - y + 1 = 0)
+    pts_exact = np.array([[0.0, 1.0], [1.0, 2.0], [2.0, 3.0]])  # shape: (3, 2)
+    abc, s_vals = fit_line_svd(pts_exact)
+    print("추정 직선 [a, b, c]:", np.round(abc, 4))
+    print("특잇값 s          :", np.round(s_vals, 4))
+    # 마지막 특잇값이 0에 가까워야 함
+    assert s_vals[-1] < 1e-12
+    assert np.allclose(abc, np.array([1.0, -1.0, 1.0]) / np.sqrt(3.0))
+
+    # 2. 간단한 8x8 체스보드 패턴의 저랭크(rank-2) 근사 확인
+    pattern = np.zeros((8, 8), dtype=np.float64)
+    pattern[:4, :4] = 1.0
+    pattern[4:, 4:] = 1.0
+    recon_r1 = low_rank_approx(pattern, k=1)
+    recon_r2 = low_rank_approx(pattern, k=2)
+    err_r1 = np.linalg.norm(pattern - recon_r1)
+    err_r2 = np.linalg.norm(pattern - recon_r2)
+    print(f"체스보드 근사 오차 -> rank-1: {err_r1:.4f}, rank-2: {err_r2:.2e}")
+    assert err_r2 < 1e-12
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+추정 직선 [a, b, c]: [ 0.5774 -0.5774  0.5774]
+특잇값 s          : [4.5988 0.9226 0.    ]
+체스보드 근사 오차 -> rank-1: 4.0000, rank-2: 0.00e+00
+....
+
+직선 계수가 ``[0.5774, -0.5774, 0.5774]``이고 마지막 특잇값이 ``0.0``이며, rank-2 복원 오차가 ``1e-12`` 미만이면 완벽하게 통과한 것입니다.
+
+=== 요약 및 자가 점검
+
+이 준비 단계에서는 앞으로 12개 장과 6개 실습을 매끄럽게 완주하기 위한 세 가지 필수 기초를 다졌습니다.
+
+* **영상 배열 규약**: 그레이스케일은 ``(H, W)``, RGB 컬러는 ``(H, W, 3)``, 픽셀 접근은 ``img[y, x]``, 수치 연산은 반드시 ``float64``로 변환한 뒤 수행합니다.
+* **벡터화와 브로드캐스팅**: 이중 ``for`` 루프를 축 확장(``None``)과 행렬 연산으로 바꾸면 코드가 짧아질 뿐 아니라 수십 배 빨라집니다.
+* **SVD**: ``np.linalg.svd(A)``의 ``Vt[-1]``은 동차 선형 시스템 latexmath:[\min_{\|\mathbf{x}\|=1}\|A\mathbf{x}\|_2]의 정확한 해를 제공하며, 상위 latexmath:[k]개 특잇값만 남기면 최적의 저랭크 근사를 얻습니다.
+
+****
+.Active Output & Ultralearning Check
+1. **손으로 풀어보기**: 크기가 ``(4, 6, 3)``인 RGB 영상 ``img``에서 가로 ``x = 1``부터 ``4``까지(포함), 세로 ``y = 0``부터 ``2``까지(포함)의 영역을 잘라내는 NumPy 슬라이싱 식과 결과 배열의 ``shape``을 적어 보십시오.
+2. **코드 변형 실험**: 위 직선 맞추기 예제에서 네 번째 점 ``[3.0, 4.2]``(약간의 노이즈 포함)를 추가해 실행해 보십시오. 마지막 특잇값 ``s[-1]``과 추정된 직선의 기울기 ``-a / b``가 어떻게 변하는지 관찰하십시오.
+3. **힌트 및 정답**:
+   * 문제 1 정답: ``img[0:3, 1:5, :]``이며, 결과 ``shape``은 ``(3, 4, 3)``입니다. (파이썬 슬라이싱의 끝 인덱스는 미포함이므로 ``2+1=3``, ``4+1=5``가 됩니다.)
+   * 문제 2 확인 포인트: 노이즈가 생기면 ``s[-1]``이 0보다 살짝 커지지만(약 ``0.08`` 수준), SVD는 모든 점에서 직선까지의 수직 오차 제곱합을 최소화하는 최적 직선을 자동으로 반환합니다.
+4. **다음 단계 연결**: 환경과 NumPy 감각이 준비되었으니, 이제 <<ch-01-filtering>>에서 본격적으로 영상 필터링과 그래디언트의 세계로 들어갑니다.
+****

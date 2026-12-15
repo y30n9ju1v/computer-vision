@@ -1,0 +1,407 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[lab-pa5]]
+== [실습 5 / PA 5] 신경망 기반 인식 (Neural Networks for Recognition)
+
+****
+.실습 목표 및 CMU 16-385 PA 5 대응 범위
+* <<ch-08-neural-nets>>와 <<ch-09-cnns>>에서 배운 신경망 핵심 요소를 외부 대용량 데이터셋(NIST36 등) 없이도 CPU에서 **5초 이내**에 실행·검증할 수 있는 자립형 파이프라인으로 완성합니다.
+* CMU 16-385 PA 5의 필수 구현 함수(``initialize_weights``, ``forward``, ``backwards``, ``compute_loss_and_acc``, 미니배치 SGD 학습 루프)를 순수 NumPy로 바닥부터 작성합니다.
+* **수치 그래디언트 검증(Relative Error < latexmath:[10^{-6}])**과 **혼동 행렬(Confusion Matrix)**, **불변량 ``assert``**로 역전파 정확성과 분류 성능을 엄밀히 검증합니다.
+* 선택적으로 **PyTorch CNN** 구현과 비교해 MLP 대비 합성곱 구조의 장점을 체감합니다.
+****
+
+
+=== 실습 개요와 아키텍처 설계
+
+우리 **캠퍼스 비전 랩(Campus Vision Lab)**은 강의실 문패와 복도 안내판에 적힌 문자 패턴을 자동 판독하는 OCR(Optical Character Recognition) 프로토타입을 만들고 있습니다. 실제 PA 5에서는 latexmath:[32 \times 32] 크기의 NIST36 영문·숫자 데이터셋을 다루지만, 이 실습에서는 핵심 알고리즘을 빠르게 디버깅하고 검증할 수 있도록 latexmath:[8 \times 8] 해상도의 4개 캠퍼스 문패 문자(``H``, ``I``, ``O``, ``X``)에 가우시안 노이즈와 무작위 1픽셀 이동(Shift)을 더한 합성 데이터셋을 생성해 사용합니다.
+
+.개념 흐름 도식: PA 5 신경망 인식 파이프라인
+[literal]
+....
+[합성 8x8 문패 데이터]      [Xavier 초기화]          [2층 MLP 순전파]
+ (N, 64), 4클래스    --->  W1:(64,32), W2:(32,4) ---> Affine -> Sigmoid -> Affine -> Softmax
+                                                            |
+                                                            v
+[혼동 행렬 & 정확도 검증] <-- [미니배치 SGD 갱신] <-- [수치 그래디언트 검증] <-- [역전파 기울기 계산]
+  Val Acc >= 95%              Epochs=80               RelErr < 1e-6            dW1, db1, dW2, db2
+....
+
+[cols="1,2,2", options="header"]
+|===
+|PA 5 핵심 모듈 |이 실습의 대응 함수 |역할 및 입출력 차원
+
+|가중치 초기화
+|``xavier_init(in_dim, out_dim)``
+|Sigmoid 층 신호 유지를 위한 Xavier 균등/정규 분포 초기화
+
+|순전파 (Linear + Activation)
+|``forward_pass(X, params)``
+|``(N, 64) -> (N, 32) -> (N, 4)`` 확률 예측 및 역전파용 캐시 저장
+
+|손실 및 정확도
+|``compute_loss_and_acc(probs, y_oh)``
+|수치 안정화 평균 교차 엔트로피 손실과 분류 정확도 계산
+
+|역전파
+|``backward_pass(params, cache)``
+|연쇄 법칙으로 ``dW1``, ``db1``, ``dW2``, ``db2`` 행렬 기울기 계산
+
+|기울기 검증
+|``check_numerical_gradients(...)``
+|중앙 차분(latexmath:[\epsilon = 10^{-5}])과 해석적 기울기 상대 오차 비교
+|===
+
+
+=== 핵심 구현: 순수 NumPy 2층 신경망 + 수치 검증 + 학습
+
+아래 스크립트는 외부 라이브러리 없이 NumPy만으로 데이터 생성 -> 수치 그래디언트 검증 -> 미니배치 SGD 학습 -> 검증 정확도 및 혼동 행렬 검증까지 한 번에 수행합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def make_campus_char_dataset(
+    n_per_class: int = 120,
+    seed: int = 16385,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]:
+    """8x8 캠퍼스 문패 문자(H, I, O, X) 합성 데이터셋 생성 (노이즈 + 1px 이동)."""
+    rng = np.random.default_rng(seed)
+    class_names = ["H", "I", "O", "X"]
+
+    templates = np.zeros((4, 8, 8), dtype=np.float64)
+    # 0: H
+    templates[0, 1:7, 1:3] = 1.0
+    templates[0, 1:7, 5:7] = 1.0
+    templates[0, 3:5, 1:7] = 1.0
+    # 1: I
+    templates[1, 1:2, 2:6] = 1.0
+    templates[1, 6:7, 2:6] = 1.0
+    templates[1, 1:7, 3:5] = 1.0
+    # 2: O
+    templates[2, 1:7, 1:7] = 1.0
+    templates[2, 2:6, 2:6] = 0.0
+    # 3: X
+    for k in range(1, 7):
+        templates[3, k, k] = 1.0
+        templates[3, k, 7 - k] = 1.0
+
+    X_list, y_list = [], []
+    for cls_idx in range(4):
+        for _ in range(n_per_class):
+            img = templates[cls_idx].copy()
+            # 무작위 1픽셀 이동 (카메라 흔들림/정렬 오차 모사)
+            dy, dx = rng.integers(-1, 2, size=2)
+            img = np.roll(img, shift=(int(dy), int(dx)), axis=(0, 1))
+            # 가우시안 노이즈 및 밝기 변화
+            scale = rng.uniform(0.8, 1.1)
+            img = np.clip(img * scale + rng.normal(0.0, 0.18, size=(8, 8)), 0.0, 1.0)
+            X_list.append(img.reshape(-1))  # (64,)
+            y_list.append(cls_idx)
+
+    X = np.array(X_list, dtype=np.float64)  # (4 * n_per_class, 64)
+    y = np.array(y_list, dtype=np.int64)    # (4 * n_per_class,)
+    perm = rng.permutation(len(y))
+    X, y = X[perm], y[perm]
+
+    split = int(0.8 * len(y))
+    return X[:split], y[:split], X[split:], y[split:], class_names
+
+
+def xavier_init(in_dim: int, out_dim: int, rng: np.random.Generator) -> np.ndarray:
+    """PA 5 표준 Xavier 초기화: U[-sqrt(6/(in+out)), +sqrt(6/(in+out))]."""
+    limit = np.sqrt(6.0 / (in_dim + out_dim))
+    return rng.uniform(-limit, limit, size=(in_dim, out_dim))
+
+
+def sigmoid(z: np.ndarray) -> np.ndarray:
+    z_clip = np.clip(z, -40.0, 40.0)
+    return 1.0 / (1.0 + np.exp(-z_clip))
+
+
+def softmax(logits: np.ndarray) -> np.ndarray:
+    shifted = logits - np.max(logits, axis=1, keepdims=True)
+    e = np.exp(shifted)
+    return e / np.sum(e, axis=1, keepdims=True)
+
+
+def forward_pass(
+    X: np.ndarray,
+    params: dict[str, np.ndarray],
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """2층 신경망(Linear -> Sigmoid -> Linear -> Softmax) 순전파."""
+    z1 = X @ params["W1"] + params["b1"]      # (N, H)
+    h1 = sigmoid(z1)                          # (N, H)
+    z2 = h1 @ params["W2"] + params["b2"]     # (N, C)
+    probs = softmax(z2)                       # (N, C)
+    cache = {"X": X, "h1": h1, "probs": probs}
+    return probs, cache
+
+
+def compute_loss_and_acc(probs: np.ndarray, y_oh: np.ndarray) -> tuple[float, float]:
+    """평균 교차 엔트로피 손실과 정확도 반환."""
+    n = probs.shape[0]
+    loss = -np.sum(y_oh * np.log(np.clip(probs, 1e-12, 1.0))) / n
+    preds = np.argmax(probs, axis=1)
+    targets = np.argmax(y_oh, axis=1)
+    acc = float(np.mean(preds == targets))
+    return float(loss), acc
+
+
+def backward_pass(
+    params: dict[str, np.ndarray],
+    cache: dict[str, np.ndarray],
+    y_oh: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """연쇄 법칙 기반 2층 신경망 역전파."""
+    X, h1, probs = cache["X"], cache["h1"], cache["probs"]
+    n = X.shape[0]
+
+    dz2 = (probs - y_oh) / n                  # (N, C)
+    dW2 = h1.T @ dz2                          # (H, C)
+    db2 = np.sum(dz2, axis=0)                 # (C,)
+
+    dh1 = dz2 @ params["W2"].T                # (N, H)
+    dz1 = dh1 * h1 * (1.0 - h1)               # (N, H) Sigmoid 도함수
+    dW1 = X.T @ dz1                           # (D, H)
+    db1 = np.sum(dz1, axis=0)                 # (H,)
+    return {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+
+def check_numerical_gradients(
+    X_mini: np.ndarray,
+    y_mini_oh: np.ndarray,
+    params: dict[str, np.ndarray],
+    eps: float = 1e-5,
+) -> float:
+    """중앙 차분 수치 미분으로 모든 파라미터의 최대 상대 오차 검증."""
+    _, cache = forward_pass(X_mini, params)
+    grads = backward_pass(params, cache, y_mini_oh)
+    max_rel_err = 0.0
+
+    for name, arr in params.items():
+        num_grad = np.zeros_like(arr)
+        it = np.nditer(arr, flags=["multi_index"], op_flags=["readwrite"])
+        while not it.finished:
+            idx = it.multi_index
+            orig = arr[idx]
+
+            arr[idx] = orig + eps
+            p_plus, _ = forward_pass(X_mini, params)
+            l_plus, _ = compute_loss_and_acc(p_plus, y_mini_oh)
+
+            arr[idx] = orig - eps
+            p_minus, _ = forward_pass(X_mini, params)
+            l_minus, _ = compute_loss_and_acc(p_minus, y_mini_oh)
+
+            arr[idx] = orig
+            num_grad[idx] = (l_plus - l_minus) / (2.0 * eps)
+            it.iternext()
+
+        diff = np.abs(grads[name] - num_grad)
+        denom = np.maximum(1e-8, np.abs(grads[name]) + np.abs(num_grad))
+        max_rel_err = max(max_rel_err, float(np.max(diff / denom)))
+    return max_rel_err
+
+
+def main() -> None:
+    X_train, y_train, X_val, y_val, names = make_campus_char_dataset(n_per_class=120, seed=16385)
+    num_classes = len(names)
+    y_train_oh = np.eye(num_classes)[y_train]
+    y_val_oh = np.eye(num_classes)[y_val]
+
+    rng = np.random.default_rng(42)
+    D, H, C = X_train.shape[1], 32, num_classes
+    params = {
+        "W1": xavier_init(D, H, rng),
+        "b1": np.zeros(H),
+        "W2": xavier_init(H, C, rng),
+        "b2": np.zeros(C),
+    }
+
+    # 1단계: 학습 전 소규모 배치로 수치 그래디언트 검증
+    rel_err = check_numerical_gradients(X_train[:6], y_train_oh[:6], params, eps=1e-5)
+    print(f"[Grad Check] Max relative error: {rel_err:.3e}")
+    assert rel_err < 1e-6, f"Gradient check failed: {rel_err}"
+
+    # 2단계: 미니배치 SGD 학습
+    lr, batch_size, epochs = 0.8, 32, 80
+    n_train = X_train.shape[0]
+    for epoch in range(1, epochs + 1):
+        perm = rng.permutation(n_train)
+        for start in range(0, n_train, batch_size):
+            idx = perm[start : start + batch_size]
+            probs, cache = forward_pass(X_train[idx], params)
+            grads = backward_pass(params, cache, y_train_oh[idx])
+            for k in params:
+                params[k] -= lr * grads[k]
+
+        if epoch in (1, 20, 40, 80):
+            p_tr, _ = forward_pass(X_train, params)
+            l_tr, acc_tr = compute_loss_and_acc(p_tr, y_train_oh)
+            p_va, _ = forward_pass(X_val, params)
+            l_va, acc_va = compute_loss_and_acc(p_va, y_val_oh)
+            print(
+                f"Epoch {epoch:02d} | Train Loss: {l_tr:.4f} Acc: {acc_tr*100:5.1f}% "
+                f"| Val Loss: {l_va:.4f} Acc: {acc_va*100:5.1f}%"
+            )
+
+    # 3단계: 혼동 행렬 및 불변량 검증
+    p_val, _ = forward_pass(X_val, params)
+    val_loss, val_acc = compute_loss_and_acc(p_val, y_val_oh)
+    preds = np.argmax(p_val, axis=1)
+    cm = np.zeros((C, C), dtype=np.int64)
+    for t, p in zip(y_val, preds):
+        cm[t, p] += 1
+
+    print("\nConfusion Matrix (rows=True, cols=Pred) for", names)
+    print(cm)
+
+    assert int(np.sum(cm)) == len(y_val)
+    assert val_loss < 0.20, f"Val loss too high: {val_loss:.4f}"
+    assert val_acc >= 0.95, f"Val accuracy too low: {val_acc*100:.2f}%"
+    print(f"\nPA 5 Lab passed! Final Val Acc = {val_acc*100:.2f}%")
+
+
+if __name__ == "__main__":
+    main()
+----
+
+``[예상 출력 및 정상 기준]``
+
+[literal]
+....
+[Grad Check] Max relative error: 6.469e-10
+Epoch 01 | Train Loss: 1.2423 Acc:  51.8% | Val Loss: 1.2586 Acc:  49.0%
+Epoch 20 | Train Loss: 0.1656 Acc:  98.4% | Val Loss: 0.2286 Acc:  96.9%
+Epoch 40 | Train Loss: 0.0596 Acc:  99.7% | Val Loss: 0.1095 Acc:  97.9%
+Epoch 80 | Train Loss: 0.0238 Acc: 100.0% | Val Loss: 0.0725 Acc:  99.0%
+
+Confusion Matrix (rows=True, cols=Pred) for ['H', 'I', 'O', 'X']
+[[25  0  0  0]
+ [ 0 21  0  0]
+ [ 0  0 25  1]
+ [ 0  0  0 24]]
+
+PA 5 Lab passed! Final Val Acc = 99.0%
+....
+
+수치 그래디언트 상대 오차가 latexmath:[10^{-9}] 이하로 통과했고, 80에폭 학습 후 검증 정확도 99.0%와 대각 성분이 압도적인 혼동 행렬을 확인했습니다.
+
+
+=== 자주 발생하는 버그와 디버깅 체크리스트
+
+[WARNING]
+====
+**PA 5 디버깅 제1원칙: 역전파를 검증하기 전에는 절대 학습 루프를 돌리지 마십시오!** +
+기울기 부호가 반대로 들어가거나 배치 크기 ``N``으로 나누는 것을 빠뜨려도, 학습 루프는 에러 없이 실행되며 그저 정확도가 25%에 머물거나 손실이 ``NaN``으로 튑니다. 반드시 5~10개 샘플로 ``check_numerical_gradients``를 먼저 통과시킨 뒤 전체 학습으로 넘어가십시오.
+====
+
+[cols="1,2,2", options="header"]
+|===
+|증상 |가장 흔한 원인 |즉시 해결 방법
+
+|수치 검증 오차가 latexmath:[10^{-2}] 이상
+|Sigmoid 미분을 ``z * (1 - z)``로 잘못 작성(``h1 * (1 - h1)``이 정답)하거나 ``dz2``를 ``N``으로 나누지 않음
+|``dz2 = (probs - y_oh) / n``과 활성화 출력 ``h1`` 사용 여부 확인
+
+|손실이 ``NaN`` 또는 ``inf``로 발산
+|학습률 ``lr`` 과다, ``softmax`` 최댓값 미차감, 또는 ``np.log(0)`` 발생
+|``lr``을 1/10로 줄이고, ``softmax``에 ``max`` 차감과 ``np.clip`` 적용
+
+|정확도가 무작위 수준(4클래스 25%) 고정
+|가중치를 모두 0으로 초기화했거나, 가중치 갱신 부호가 ``+=``로 반전됨
+|``xavier_init`` 적용 여부와 ``params[k] -= lr * grads[k]`` 부호 확인
+
+|훈련 정확도 100%인데 검증 정확도 60%
+|은닉층 과다/정규화 부족 또는 훈련·검증 정규화 기준 불일치
+|L2 가중치 감쇠(Weight Decay) 추가 및 검증 세트에 훈련 통계만 적용
+|===
+
+
+=== 확장 실험: PyTorch CNN 비교 및 전이 학습(Fine-Tuning)
+
+실제 CMU 16-385 PA 5의 후반부에서는 직접 짠 NumPy MLP를 PyTorch 기반 CNN으로 옮기고, 더 큰 데이터셋에서는 사전 학습된(Pre-trained) ResNet 백본을 미세조정(Fine-Tuning)합니다. 아래 선택적 PyTorch 스크립트를 실행하면 PyTorch가 설치된 환경에서 동일한 캠퍼스 문패 데이터를 CNN으로 학습해 비교할 수 있습니다(미설치 환경에서는 안내 메시지만 출력하고 안전하게 종료합니다).
+
+[source,python]
+----
+import numpy as np
+
+try:
+    import torch
+    import torch.nn as nn
+    HAS_TORCH = True
+except ImportError:
+    HAS_TORCH = False
+
+
+def run_optional_pytorch_cnn() -> None:
+    if not HAS_TORCH:
+        print("PyTorch가 설치되어 있지 않아 선택적 CNN 비교를 건너뜁니다.")
+        return
+
+    torch.manual_seed(42)
+    # 8x8 합성 패턴 200장: (N, 1, 8, 8)
+    rng = np.random.default_rng(16385)
+    X_np = rng.normal(0.0, 0.2, size=(200, 1, 8, 8)).astype(np.float32)
+    y_np = np.repeat(np.arange(4), 50)
+    for i, c in enumerate(y_np):
+        if c == 0:
+            X_np[i, 0, 1:7, 1:3] += 1.0  # 세로 2줄 계열
+            X_np[i, 0, 1:7, 5:7] += 1.0
+        elif c == 1:
+            X_np[i, 0, 1:7, 3:5] += 1.0  # 중앙 세로 1줄
+        elif c == 2:
+            X_np[i, 0, 1:7, 1:7] += 1.0  # 사각 테두리
+            X_np[i, 0, 2:6, 2:6] -= 1.0
+        else:
+            for k in range(1, 7):
+                X_np[i, 0, k, k] += 1.0  # 대각선 X
+                X_np[i, 0, k, 7 - k] += 1.0
+
+    X_t = torch.from_numpy(X_np)
+    y_t = torch.from_numpy(y_np).long()
+
+    model = nn.Sequential(
+        nn.Conv2d(1, 8, kernel_size=3, padding=1),  # (N, 8, 8, 8)
+        nn.ReLU(),
+        nn.MaxPool2d(2),                            # (N, 8, 4, 4)
+        nn.Flatten(),                               # (N, 128)
+        nn.Linear(128, 4),                          # (N, 4)
+    )
+    opt = torch.optim.Adam(model.parameters(), lr=0.02)
+    criterion = nn.CrossEntropyLoss()
+
+    model.train()
+    for _ in range(40):
+        opt.zero_grad()
+        loss = criterion(model(X_t), y_t)
+        loss.backward()
+        opt.step()
+
+    model.eval()
+    with torch.no_grad():
+        acc = (model(X_t).argmax(dim=1) == y_t).float().mean().item()
+    print(f"[PyTorch CNN] Final Loss: {loss.item():.4f} | Acc: {acc * 100:.1f}%")
+    assert acc >= 0.98
+
+
+if __name__ == "__main__":
+    run_optional_pytorch_cnn()
+----
+
+``[예상 출력 및 정상 기준]``
+
+[literal]
+....
+[PyTorch CNN] Final Loss: 0.0005 | Acc: 100.0%
+....
+
+==== 추천 확장 실험
+
+1. **Sigmoid vs ReLU + He 초기화 비교**: ``sigmoid``를 ReLU로, ``xavier_init``을 He 초기화(``np.sqrt(2.0 / in_dim)``)로 바꾸고 20에폭 시점의 검증 정확도와 수렴 속도를 비교해 보십시오.
+2. **L2 정규화(Weight Decay) 추가**: 손실 함수에 latexmath:[\frac{\lambda}{2}(\|\mathbf{W}^{(1)}\|_F^2 + \|\mathbf{W}^{(2)}\|_F^2)]를 추가하고 역전파에 ``+ reg * params["W1"]`` 항을 넣은 뒤 수치 그래디언트 검증을 다시 통과시켜 보십시오.
+3. **다음 여정 연결**: 지금까지 정지 영상(Still Image)에서의 필터링, 3D 기하, 그리고 딥러닝 인식을 모두 마쳤습니다. 이제 Part 4의 첫 장인 <<ch-10-flow-tracking>>으로 넘어가 시간 축이 더해진 **비디오에서의 광류(Optical Flow)와 객체 추적(Video Tracking)**을 탐구합니다.

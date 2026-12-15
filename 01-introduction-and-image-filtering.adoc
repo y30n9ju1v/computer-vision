@@ -1,0 +1,495 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-01-filtering]]
+== 컴퓨터 비전 개요와 영상 필터링
+
+****
+.이 장의 학습 목표
+* 컴퓨터 비전이 왜 어려운 역문제(inverse problem)인지 이해하고, 영상 처리부터 3D 복원·인식·물리 기반 비전까지의 큰 지도를 그립니다.
+* 점 처리(point processing)와 히스토그램 조절로 영상의 밝기와 대비를 제어하는 원리를 익힙니다.
+* **선형 시불변(LSI)** 필터의 핵심 연산인 **2D 상관(cross-correlation)**과 **2D 합성곱(convolution)**의 차이를 3×3 손계산으로 완벽히 구분합니다.
+* 박스 필터와 가우시안 필터의 특성, **분리 가능성(separability)**이 만드는 연산량 절감 효과, 그리고 경계 패딩(padding) 전략을 이해합니다.
+* **소벨(Sobel)** 등 미분 필터로 영상의 **그래디언트 크기와 방향**을 계산하고, 샤프닝과 비선형 중앙값 필터의 용도를 구분합니다.
+****
+
+=== 컴퓨터 비전이란 무엇인가? (L01 Overview)
+
+사람이 공학관 복도 벽면에 붙은 행사 포스터를 바라볼 때는 0.1초 만에 "파란 바탕에 흰 글씨가 적힌 포스터가 벽에 비스듬히 붙어 있구나"라고 파악합니다. 하지만 카메라가 컴퓨터에 넘겨주는 것은 포스터라는 개념이 아니라, 그저 0과 1(또는 0과 255) 사이의 숫자가 수백만 개 늘어선 거대한 행렬일 뿐입니다.
+
+컴퓨터 그래픽스(Computer Graphics)가 3차원 모델·조명·재질 정보로부터 2차원 영상을 만들어 내는 **정문제(forward problem)**라면, 컴퓨터 비전(Computer Vision)은 2차원 픽셀 행렬만 보고 그 뒤에 숨은 3차원 구조·물체·움직임·재질을 거꾸로 추론하는 **역문제(inverse problem)**입니다.
+
+.컴퓨터 그래픽스(정문제)와 컴퓨터 비전(역문제)의 관계
+[literal]
+....
+  [ 3D 세계: 형상 · 재질 · 조명 · 카메라 위치 ]
+           │                        ▲
+           │ 컴퓨터 그래픽스        │ 컴퓨터 비전
+           │ (투영 / 렌더링)        │ (추론 / 복원 / 인식)
+           ▼                        │
+  [ 2D 디지털 영상: 픽셀 행렬 I[y, x] ]
+....
+
+역문제가 어려운 이유는 투영 과정에서 막대한 정보가 손실되기 때문입니다. 같은 포스터라도 카메라 각도(시점 변화), 복도 형광등의 밝기(조명 변화), 지나가는 사람에 의한 가림(occlusion), 렌즈 초점 흐림(blur), 그리고 센서 노이즈(noise)에 따라 픽셀 행렬의 숫자는 완전히 달라집니다.
+
+따라서 **캠퍼스 비전 랩(Campus Vision Lab)**의 첫 번째 과제는 거친 원시 영상에서 노이즈를 정돈하고, 물체의 경계(에지)처럼 조명이나 노이즈에 덜 민감한 유용한 신호를 뽑아내는 것입니다. 이것이 바로 **영상 필터링(Image Filtering)**입니다.
+
+=== 점 처리(Point Processing)와 히스토그램
+
+가장 단순한 영상 변환은 이웃 픽셀을 보지 않고 **각 픽셀 자기 자신의 값만 함수에 넣어 바꾸는 점 처리(point processing)**입니다.
+
+[stem]
+++++
+g[y, x] = T\big(f[y, x]\big)
+++++
+
+일상에서 스마트폰 사진 앱의 '밝기', '대비', '노출' 슬라이더를 움직이는 것이 모두 점 처리입니다. 대표적인 세 가지 점 처리는 다음과 같습니다.
+
+* **선형 밝기·대비 조절**: latexmath:[g = \alpha f + \beta]. 여기서 latexmath:[\alpha > 1]이면 대비가 커지고, latexmath:[\beta > 0]이면 전체가 밝아집니다. 결과는 ``[0.0, 1.0]`` 범위로 잘라(clip) 줍니다.
+* **감마 보정(Gamma Correction)**: latexmath:[g = f^{\gamma}]. 입력이 ``[0, 1]``일 때 latexmath:[\gamma < 1](예: 0.5)이면 어두운 영역을 밝게 끌어올리고, latexmath:[\gamma > 1](예: 2.2)이면 어두운 영역을 더 깊게 눌러 줍니다.
+* **음화 변환(Inversion)**: latexmath:[g = 1.0 - f]. 밝은 곳과 어두운 곳을 반전시킵니다.
+
+==== 작은 숫자 손계산 예제: 감마 보정
+
+어두운 복도에서 찍은 포스터의 세 픽셀 밝기가 ``[0.04, 0.25, 0.81]``이라고 합시다. 감마 latexmath:[\gamma = 0.5](제곱근)를 적용하면 다음과 같이 변합니다.
+
+* latexmath:[0.04^{0.5} = 0.20] (어두운 픽셀이 5배 밝아짐)
+* latexmath:[0.25^{0.5} = 0.50] (중간 픽셀이 2배 밝아짐)
+* latexmath:[0.81^{0.5} = 0.90] (이미 밝은 픽셀은 살짝만 밝아져 포화되지 않음)
+
+이처럼 감마 보정은 밝은 영역이 하얗게 날아가는 것을 막으면서 어두운 그림자 속 디테일을 살릴 때 매우 효과적입니다.
+
+=== 선형 시불변(LSI) 필터: 2D 상관 vs 2D 합성곱 (L02)
+
+점 처리는 픽셀 하나만 보므로 노이즈를 줄이거나 경계선(에지)을 찾을 수 없습니다. 노이즈를 부드럽게 하거나 에지를 찾으려면 **주변 이웃 픽셀들을 함께 고려하는 공간 필터링(spatial filtering)**이 필요합니다.
+
+==== 일상 비유: 투명한 가중치 창문(커널) 밀고 지나가기
+
+모눈종이 위에 숫자가 적힌 사진(입력 영상 latexmath:[I])이 있고, 그 위에 작은 latexmath:[3 \times 3] 투명 아크릴판(필터 커널 latexmath:[H])을 올려놓았다고 상상해 보십시오. 아크릴판의 각 칸에는 가중치가 적혀 있습니다.
+
+1. 아크릴판의 중심을 픽셀 latexmath:[(y, x)] 위에 맞춥니다.
+2. 겹치는 9개 칸의 숫자를 서로 곱한 뒤 모두 더합니다.
+3. 그 합을 출력 영상의 latexmath:[(y, x)] 위치에 적고, 아크릴판을 한 칸 옆으로 밀어 모든 픽셀에 반복합니다.
+
+이 연산은 두 가지 중요한 성질을 만족할 때 **선형 시불변(Linear Shift-Invariant, LSI)** 시스템이라고 부릅니다.
+
+* **선형성(Linearity)**: 두 영상을 더해 필터링한 결과는 각각 필터링해 더한 결과와 같습니다. latexmath:[\mathcal{F}(aI_1 + bI_2) = a\mathcal{F}(I_1) + b\mathcal{F}(I_2)].
+* **시불변성(Shift-Invariance)**: 입력 영상을 오른쪽으로 5픽셀 밀고 필터링하면, 출력 영상도 정확히 오른쪽으로 5픽셀 밀립니다(영상의 위치와 무관하게 똑같은 커널을 적용하기 때문입니다).
+
+==== 2D 상관(Cross-Correlation)과 2D 합성곱(Convolution)의 차이
+
+여기서 컴퓨터 비전 입문자가 반드시 짚고 넘어가야 할 두 연산의 차이가 있습니다. 커널 크기가 latexmath:[(2k+1) \times (2k+1)]일 때:
+
+* **2D 상호 상관(Cross-Correlation, latexmath:[I \otimes H])**: 커널을 뒤집지 않고 그대로 겹쳐 곱해 더합니다.
++
+[stem]
+++++
+(I \otimes H)[y, x] = \sum_{u=-k}^{k} \sum_{v=-k}^{k} I[y + u, x + v] \, H[u, v]
+++++
+
+* **2D 합성곱(Convolution, latexmath:[I * H])**: 커널을 **상하·좌우로 180도 회전(flip)**한 뒤 상관 연산을 수행합니다.
++
+[stem]
+++++
+(I * H)[y, x] = \sum_{u=-k}^{k} \sum_{v=-k}^{k} I[y - u, x - v] \, H[u, v]
+++++
+
+==== 작은 숫자 손계산 예제: 비대칭 커널에서 상관과 합성곱 비교
+
+아래와 같은 latexmath:[3 \times 3] 입력 영상 ``I``와 비대칭 커널 ``H``가 있을 때, 정중앙 픽셀 ``[1, 1]``에서의 결과를 손으로 계산해 봅시다.
+
+[stem]
+++++
+I = \begin{bmatrix} 1 & 2 & 3 \\ 4 & 5 & 6 \\ 7 & 8 & 9 \end{bmatrix}, \quad
+H = \begin{bmatrix} 0 & 0 & 0 \\ -1 & 0 & 1 \\ 0 & 0 & 0 \end{bmatrix}
+++++
+
+1. **상관(``I ⊗ H``) 계산**: ``H``를 그대로 겹칩니다. 중앙 행만 살아남아 latexmath:[(-1)\times 4 + 0\times 5 + 1\times 6 = +2]가 됩니다. (오른쪽 값에서 왼쪽 값을 뺀 것!)
+2. **합성곱(``I * H``) 계산**: ``H``를 180도 뒤집으면 중앙 행이 ``[1, 0, -1]``이 됩니다. 이를 겹쳐 곱해 더하면 latexmath:[1\times 4 + 0\times 5 + (-1)\times 6 = -2]가 됩니다. (부호가 정반대!)
+
+[WARNING]
+====
+*상관과 합성곱, 언제 같고 언제 다른가요?*
+
+* 가우시안 필터나 박스 필터처럼 **상하좌우 대칭인 커널**에서는 180도 뒤집어도 모양이 같으므로 **상관과 합성곱의 결과가 완전히 같습니다**.
+* 반면 미분 필터(``[-1, 0, 1]``)나 템플릿 매칭처럼 **비대칭 커널**에서는 부호나 위치가 뒤집힙니다.
+* 수학적으로 **결합법칙(``(I * H1) * H2 = I * (H1 * H2)``)**과 **교환법칙(``I * H = H * I``)**은 오직 **합성곱**에서만 성립합니다. 반면 PyTorch의 ``nn.Conv2d``나 OpenCV의 ``cv2.filter2D``는 구현상 실제로는 **상관(cross-correlation)**을 수행한다는 점을 꼭 기억하십시오.
+====
+
+==== 경계 패딩(Boundary Padding) 전략
+
+커널 중심이 영상의 맨 가장자리(예: ``y = 0`` 또는 ``x = 0``)에 놓이면 커널의 일부가 영상 바깥으로 삐져나갑니다. 이를 채우는 대표적인 세 가지 방법이 있습니다.
+
+[cols="1,2,2", options="header"]
+|===
+| 패딩 방식 | NumPy ``np.pad`` 모드 | 시각적 특징 및 용도
+
+| 제로 패딩(Zero)
+| ``mode="constant", constant_values=0``
+| 바깥을 0(검정)으로 채웁니다. 구현이 단순하지만, 밝은 배경 가장자리에 어두운 테두리가 생길 수 있습니다.
+
+| 복제 패딩(Replicate / Edge)
+| ``mode="edge"``
+| 가장자리 픽셀 값을 그대로 바깥으로 연장합니다. 블러 필터에서 어두운 테두리를 막는 데 자주 쓰입니다.
+
+| 반사 패딩(Reflect)
+| ``mode="reflect"``
+| 가장자리를 거울처럼 대칭 반사해 채웁니다. 에지·피라미드 연산에서 경계 왜곡이 가장 적습니다.
+|===
+
+아래 스크립트는 순수 NumPy로 2D 상관과 2D 합성곱을 직접 구현하고, 방금 손으로 계산한 3×3 예제와 패딩 효과를 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def correlate2d(img: np.ndarray, kernel: np.ndarray, pad_mode: str = "constant") -> np.ndarray:
+    """
+    2D 상호 상관 (Cross-Correlation) 구현.
+    img: (H, W), kernel: (kH, kW) (홀수 크기 가정) -> out: (H, W)
+    """
+    H, W = img.shape
+    kH, kW = kernel.shape
+    pad_h, pad_w = kH // 2, kW // 2
+
+    padded = np.pad(img, ((pad_h, pad_h), (pad_w, pad_w)), mode=pad_mode)  # shape: (H+2*pad_h, W+2*pad_w)
+    out = np.zeros((H, W), dtype=np.float64)
+
+    # 커널 크기(예: 3x3)만큼만 반복하며 전체 영상을 벡터화로 슬라이싱 가중합
+    for u in range(kH):
+        for v in range(kW):
+            out += kernel[u, v] * padded[u : u + H, v : v + W]
+    return out
+
+
+def convolve2d(img: np.ndarray, kernel: np.ndarray, pad_mode: str = "constant") -> np.ndarray:
+    """2D 합성곱: 커널을 상하좌우 180도 회전한 뒤 상관 수행."""
+    flipped_kernel = kernel[::-1, ::-1]  # shape: (kH, kW)
+    return correlate2d(img, flipped_kernel, pad_mode=pad_mode)
+
+
+if __name__ == "__main__":
+    I = np.array(
+        [[1.0, 2.0, 3.0],
+         [4.0, 5.0, 6.0],
+         [7.0, 8.0, 9.0]],
+        dtype=np.float64,
+    )  # shape: (3, 3)
+
+    H_asym = np.array(
+        [[0.0, 0.0, 0.0],
+         [-1.0, 0.0, 1.0],
+         [0.0, 0.0, 0.0]],
+        dtype=np.float64,
+    )  # shape: (3, 3)
+
+    corr_out = correlate2d(I, H_asym, pad_mode="constant")
+    conv_out = convolve2d(I, H_asym, pad_mode="constant")
+    corr_edge = correlate2d(I, H_asym, pad_mode="edge")
+
+    print("상관 중앙값 (I ⊗ H)[1,1]:", corr_out[1, 1])
+    print("합성곱 중앙값 (I * H)[1,1]:", conv_out[1, 1])
+    print("제로 패딩 상관 결과:\n", corr_out)
+    print("복제(edge) 패딩 상관 결과:\n", corr_edge)
+
+    assert np.isclose(corr_out[1, 1], 2.0)
+    assert np.isclose(conv_out[1, 1], -2.0)
+    assert np.allclose(corr_out, -conv_out)
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+상관 중앙값 (I ⊗ H)[1,1]: 2.0
+합성곱 중앙값 (I * H)[1,1]: -2.0
+제로 패딩 상관 결과:
+ [[ 2.  2. -2.]
+ [ 5.  2. -5.]
+ [ 8.  2. -8.]]
+복제(edge) 패딩 상관 결과:
+ [[1. 2. 1.]
+ [1. 2. 1.]
+ [1. 2. 1.]]
+....
+
+상관 중앙값이 ``+2.0``, 합성곱 중앙값이 ``-2.0``으로 손계산과 일치하고, 제로 패딩에서는 오른쪽 끝 열이 큰 음수(``-2, -5, -8``)로 튀는 반면 복제 패딩에서는 자연스럽게 ``+1``로 유지되는 것을 확인할 수 있습니다.
+
+=== 스무딩 필터: 박스, 가우시안, 그리고 분리 가능성
+
+캠퍼스 벽면 포스터를 야간에 촬영하면 픽셀마다 무작위 가우시안 노이즈가 자글자글 끼게 됩니다. 주변 픽셀의 평균을 취하면 양수 노이즈와 음수 노이즈가 서로 상쇄되어 영상이 부드러워집니다.
+
+* **박스 필터(Box Filter)**: latexmath:[k \times k] 영역의 모든 픽셀에 똑같은 가중치 latexmath:[\frac{1}{k^2}]을 부여합니다. 구현은 쉽지만, 멀리 떨어진 픽셀과 중심 픽셀을 똑같이 취급하므로 직선 경계 주변에 격자무늬 잔상(ringing artifact)이 생깁니다.
+* **가우시안 필터(Gaussian Filter)**: 중심에 가까울수록 큰 가중치를, 멀어질수록 부드럽게 0으로 줄어드는 종 모양(bell curve) 가중치를 부여합니다.
+
+[stem]
+++++
+G_{\sigma}(u, v) = \frac{1}{2\pi \sigma^2} \exp\!\left(-\frac{u^2 + v^2}{2\sigma^2}\right)
+++++
+
+실제 이산 커널을 만들 때는 보통 반지름을 latexmath:[r = \lceil 3\sigma \rceil](커널 크기 latexmath:[2r+1])로 잡고, 모든 원소의 합이 정확히 1이 되도록 정규화(``kernel /= kernel.sum()``)합니다. 가중치 합이 1이어야 영상의 전체 밝기가 변하지 않기 때문입니다.
+
+==== 분리 가능성(Separability): latexmath:[O(K^2)]에서 latexmath:[O(2K)]로
+
+2차원 가우시안 식을 지수 법칙으로 쪼개 보면 놀라운 사실이 드러납니다.
+
+[stem]
+++++
+G_{\sigma}(u, v) = \left(\frac{1}{\sqrt{2\pi}\sigma} e^{-\frac{u^2}{2\sigma^2}}\right) \cdot \left(\frac{1}{\sqrt{2\pi}\sigma} e^{-\frac{v^2}{2\sigma^2}}\right) = g_{\sigma}(u) \, g_{\sigma}(v)
+++++
+
+즉, 2D 가우시안 커널은 **세로 1D 커널과 가로 1D 커널의 외적(rank-1 행렬)**입니다! 합성곱의 결합법칙 덕분에 latexmath:[K \times K] 2D 합성곱을 한 번 하는 대신, **가로 1D 합성곱 한 번 + 세로 1D 합성곱 한 번**으로 완전히 동일한 결과를 얻을 수 있습니다.
+
+* 2D 직접 합성곱 연산량: 픽셀당 latexmath:[K^2]번 곱셈 (예: latexmath:[K=15]이면 225번)
+* 1D 분리 합성곱 연산량: 픽셀당 latexmath:[2K]번 곱셈 (예: latexmath:[K=15]이면 30번 — **7.5배 절감!**)
+
+또한 가우시안 필터를 두 번 연속 적용하면(latexmath:[G_{\sigma_1} * G_{\sigma_2}]), 분산이 더해져 표준편차가 latexmath:[\sqrt{\sigma_1^2 + \sigma_2^2}]인 단일 가우시안 필터를 한 번 적용한 것과 같습니다. 이 성질은 2장의 가우시안 피라미드와 3장의 SIFT 스케일 공간에서 핵심 역할을 합니다.
+
+아래 스크립트는 2D 가우시안 필터와 1D 분리 가우시안 필터의 결과가 수치적으로 완전히 동일함을 검증하고, 노이즈가 섞인 합성 포스터 영상에서 SNR(신호 대 잡음비)이 개선되는 과정을 확인합니다.
+
+[source,python]
+----
+import time
+import numpy as np
+
+
+def gaussian_kernel_1d(sigma: float, radius: int | None = None) -> np.ndarray:
+    """정규화된 1D 가우시안 커널을 생성합니다. shape: (2*radius+1,)"""
+    if radius is None:
+        radius = int(np.ceil(3.0 * sigma))
+    coords = np.arange(-radius, radius + 1, dtype=np.float64)
+    g = np.exp(-(coords ** 2) / (2.0 * sigma ** 2))
+    return g / np.sum(g)
+
+
+def convolve2d_fast(img: np.ndarray, kernel: np.ndarray) -> np.ndarray:
+    """edge 패딩 기반 2D 합성곱 (일반 2D 커널)."""
+    H, W = img.shape
+    kH, kW = kernel.shape
+    ph, pw = kH // 2, kW // 2
+    kf = kernel[::-1, ::-1]
+    padded = np.pad(img, ((ph, ph), (pw, pw)), mode="edge")
+    out = np.zeros((H, W), dtype=np.float64)
+    for u in range(kH):
+        for v in range(kW):
+            out += kf[u, v] * padded[u : u + H, v : v + W]
+    return out
+
+
+def convolve_separable(img: np.ndarray, g_y: np.ndarray, g_x: np.ndarray) -> np.ndarray:
+    """1D 커널 두 개를 이용한 분리 합성곱: 먼저 가로(x), 다음 세로(y)."""
+    tmp = convolve2d_fast(img, g_x[None, :])  # shape: (H, W)
+    out = convolve2d_fast(tmp, g_y[:, None])  # shape: (H, W)
+    return out
+
+
+if __name__ == "__main__":
+    # 합성 캠퍼스 포스터 영상 (128x128) + 가우시안 노이즈
+    rng = np.random.default_rng(16385)
+    clean = np.zeros((128, 128), dtype=np.float64)
+    clean[24:104, 32:96] = 0.85  # 밝은 포스터 영역
+    clean[48:80, 48:80] = 0.25   # 내부 로고 사각형
+    noisy = np.clip(clean + rng.normal(0.0, 0.12, size=clean.shape), 0.0, 1.0)
+
+    sigma = 2.0
+    g1d = gaussian_kernel_1d(sigma)            # shape: (13,)
+    g2d = np.outer(g1d, g1d)                   # shape: (13, 13)
+
+    t0 = time.perf_counter()
+    blur_2d = convolve2d_fast(noisy, g2d)
+    t_2d = (time.perf_counter() - t0) * 1000.0
+
+    t0 = time.perf_counter()
+    blur_sep = convolve_separable(noisy, g1d, g1d)
+    t_sep = (time.perf_counter() - t0) * 1000.0
+
+    diff_max = np.max(np.abs(blur_2d - blur_sep))
+    rmse_noisy = np.sqrt(np.mean((noisy - clean) ** 2))
+    rmse_blur = np.sqrt(np.mean((blur_sep - clean) ** 2))
+
+    print(f"커널 크기: {g2d.shape}, 2D vs 분리 최대 오차: {diff_max:.2e}")
+    print(f"실행 시간 -> 2D 직접: {t_2d:.2f} ms | 1D 분리: {t_sep:.2f} ms")
+    print(f"노이즈 RMSE -> 필터 전: {rmse_noisy:.4f} | 가우시안 후: {rmse_blur:.4f}")
+
+    assert diff_max < 1e-12
+    assert rmse_blur < rmse_noisy
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+커널 크기: (13, 13), 2D vs 분리 최대 오차: 2.22e-16
+실행 시간 -> 2D 직접: 4.10 ms | 1D 분리: 0.72 ms
+노이즈 RMSE -> 필터 전: 0.1173 | 가우시안 후: 0.0568
+....
+
+2D 직접 합성곱과 1D 분리 합성곱의 최대 차이가 부동소수점 정밀도 수준(``< 1e-12``)이고, 가우시안 필터링 후 RMSE가 절반 이하로 줄어들며, 1D 분리가 확실히 빠르면 정상입니다.
+
+=== 영상 도함수와 소벨(Sobel) 그래디언트
+
+이제 노이즈를 가라앉혔으니, 포스터의 테두리처럼 밝기가 급격히 변하는 **에지(edge)**를 찾아봅시다. 수학에서 함수의 변화율은 **미분(도함수)**입니다. 이산 픽셀 격자에서는 중앙 차분(central difference)으로 가로 방향 미분 latexmath:[I_x]와 세로 방향 미분 latexmath:[I_y]를 근사합니다.
+
+[stem]
+++++
+I_x[y, x] \approx \frac{I[y, x+1] - I[y, x-1]}{2}, \qquad
+I_y[y, x] \approx \frac{I[y+1, x] - I[y-1, x]}{2}
+++++
+
+하지만 노이즈가 조금만 있어도 단순 차분은 노이즈를 크게 증폭시킵니다. 왜냐하면 노이즈는 인접 픽셀 사이에서 값이 빠르게 요동치기 때문입니다. 이를 해결하는 가장 유명한 방법이 **가우시안 스무딩과 미분을 하나로 합친 소벨(Sobel) 필터**입니다.
+
+[stem]
+++++
+S_x = \begin{bmatrix} 1 \\ 2 \\ 1 \end{bmatrix} \begin{bmatrix} -1 & 0 & 1 \end{bmatrix}
+    = \begin{bmatrix} -1 & 0 & 1 \\ -2 & 0 & 2 \\ -1 & 0 & 1 \end{bmatrix}, \qquad
+S_y = \begin{bmatrix} -1 \\ 0 \\ 1 \end{bmatrix} \begin{bmatrix} 1 & 2 & 1 \end{bmatrix}
+    = \begin{bmatrix} -1 & -2 & -1 \\ 0 & 0 & 0 \\ 1 & 2 & 1 \end{bmatrix}
+++++
+
+소벨 커널의 구조를 자세히 보십시오. 가로 미분 ``S_x``는 가로로는 차분(``[-1, 0, 1]``)을 수행하면서 동시에 세로로는 스무딩(``[1, 2, 1]^T``)을 수행하는 **분리 가능 필터**입니다!
+
+가로·세로 그래디언트 ``I_x``, ``I_y``를 구하면 모든 픽셀에서 **그래디언트 크기(magnitude)**와 **그래디언트 방향(orientation)**을 얻을 수 있습니다.
+
+[stem]
+++++
+\nabla I = \begin{bmatrix} I_x \\ I_y \end{bmatrix}, \qquad
+\|\nabla I\| = \sqrt{I_x^2 + I_y^2}, \qquad
+\theta = \operatorname{atan2}(I_y, I_x)
+++++
+
+* **그래디언트 크기** latexmath:[\|\nabla I\|]: 에지가 얼마나 강한지 나타냅니다.
+* **그래디언트 방향** latexmath:[\theta]: 밝기가 가장 빠르게 증가하는 방향이며, **에지 선분에 항상 수직**입니다.
+
+==== 작은 숫자 손계산 예제: 수직 에지와 소벨 응답
+
+왼쪽은 어둡고(0) 오른쪽은 밝은(1) latexmath:[3 \times 3] 수직 경계 패치를 생각해 봅시다.
+
+[stem]
+++++
+P = \begin{bmatrix} 0 & 0 & 1 \\ 0 & 0 & 1 \\ 0 & 0 & 1 \end{bmatrix}
+++++
+
+상관 연산(``P ⊗ S_x``, ``P ⊗ S_y``)으로 중앙 픽셀 ``[1, 1]``을 계산하면:
+
+* latexmath:[I_x = (-1)\cdot 0 + 1\cdot 1 + (-2)\cdot 0 + 2\cdot 1 + (-1)\cdot 0 + 1\cdot 1 = +4]
+* latexmath:[I_y = (-1)\cdot 1 + 0 + (+1)\cdot 1 = 0]
+* 크기 latexmath:[\|\nabla I\| = \sqrt{4^2 + 0^2} = 4], 방향 latexmath:[\theta = \operatorname{atan2}(0, 4) = 0^\circ] (오른쪽 방향 — 실제로 오른쪽으로 갈수록 밝아집니다!)
+
+=== 샤프닝(Unsharp Masking)과 비선형 중앙값 필터
+
+필터링의 두 가지 유용한 응용을 함께 익혀 둡시다.
+
+1. **언샤프 마스킹(Unsharp Masking, 선명화)**: 원본 영상에서 부드럽게 만든(저주파) 영상을 빼면 디테일(고주파)만 남습니다. 이 디테일을 적당한 강도 latexmath:[\alpha > 0]로 원본에 다시 더해 주면 윤곽이 또렷해집니다.
++
+[stem]
+++++
+I_{\text{sharp}} = I + \alpha \big(I - I * G_{\sigma}\big)
+++++
++
+이 역시 선형 연산이므로 하나의 단일 합성곱 커널 latexmath:[(1 + \alpha)\delta - \alpha G_{\sigma}]로 합칠 수 있습니다.
+
+2. **중앙값 필터(Median Filter, 비선형)**: 센서 오류로 픽셀이 갑자기 0(후추)이나 1(소금)로 튀는 **소금-후추 노이즈(salt-and-pepper noise)**에는 가우시안 필터가 약합니다. 극단적인 이상치 1개가 주변 평균을 오염시켜 회색 얼룩을 남기기 때문입니다. 반면 이웃 픽셀들을 크기순으로 정렬해 **가운데 값(중앙값)**을 택하는 중앙값 필터는 극단치를 깔끔하게 제거하면서도 에지를 뭉개지 않습니다. 단, 중앙값 필터는 선형(LSI) 시스템이 아니므로 합성곱으로 표현할 수 없습니다.
+
+아래 스크립트는 합성 포스터 영상에 소벨 그래디언트를 적용해 4개 변의 에지 방향을 확인하고, 소금-후추 노이즈에서 가우시안 필터와 중앙값 필터의 성능을 직접 비교합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def correlate2d_edge(img: np.ndarray, kernel: np.ndarray) -> np.ndarray:
+    """edge 패딩 기반 2D 상관."""
+    H, W = img.shape
+    kH, kW = kernel.shape
+    ph, pw = kH // 2, kW // 2
+    padded = np.pad(img, ((ph, ph), (pw, pw)), mode="edge")
+    out = np.zeros((H, W), dtype=np.float64)
+    for u in range(kH):
+        for v in range(kW):
+            out += kernel[u, v] * padded[u : u + H, v : v + W]
+    return out
+
+
+def median_filter_3x3(img: np.ndarray) -> np.ndarray:
+    """3x3 비선형 중앙값 필터 (벡터화 슬라이스 스택 방식)."""
+    H, W = img.shape
+    padded = np.pad(img, ((1, 1), (1, 1)), mode="edge")
+    neighbors = [
+        padded[u : u + H, v : v + W]
+        for u in range(3)
+        for v in range(3)
+    ]
+    stack = np.stack(neighbors, axis=0)  # shape: (9, H, W)
+    return np.median(stack, axis=0)      # shape: (H, W)
+
+
+if __name__ == "__main__":
+    # 1. 합성 포스터 영상 (40x40)에서 소벨 그래디언트 확인
+    poster = np.zeros((40, 40), dtype=np.float64)
+    poster[10:30, 10:30] = 1.0  # 중앙 정사각형 포스터
+
+    Sx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float64)
+    Sy = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=np.float64)
+
+    Ix = correlate2d_edge(poster, Sx)               # shape: (40, 40)
+    Iy = correlate2d_edge(poster, Sy)               # shape: (40, 40)
+    mag = np.hypot(Ix, Iy)                          # shape: (40, 40)
+    ang_deg = np.degrees(np.arctan2(Iy, Ix))        # shape: (40, 40)
+
+    # 왼쪽 변 (y=20, x=10)과 위쪽 변 (y=10, x=20) 확인
+    print(f"왼쪽 변 (20,10) -> Ix={Ix[20,10]:.1f}, Iy={Iy[20,10]:.1f}, 각도={ang_deg[20,10]:.1f} deg")
+    print(f"위쪽 변 (10,20) -> Ix={Ix[10,20]:.1f}, Iy={Iy[10,20]:.1f}, 각도={ang_deg[10,20]:.1f} deg")
+    assert np.isclose(ang_deg[20, 10], 0.0)
+    assert np.isclose(ang_deg[10, 20], 90.0)
+
+    # 2. 소금-후추 노이즈에서 박스 필터 vs 중앙값 필터 비교
+    rng = np.random.default_rng(7)
+    sp_img = poster.copy()
+    mask_salt = rng.random(poster.shape) < 0.04
+    mask_pepper = rng.random(poster.shape) < 0.04
+    sp_img[mask_salt] = 1.0
+    sp_img[mask_pepper] = 0.0
+
+    box3 = np.ones((3, 3), dtype=np.float64) / 9.0
+    out_box = correlate2d_edge(sp_img, box3)
+    out_med = median_filter_3x3(sp_img)
+
+    mae_noisy = np.mean(np.abs(sp_img - poster))
+    mae_box = np.mean(np.abs(out_box - poster))
+    mae_med = np.mean(np.abs(out_med - poster))
+    print(f"소금-후추 노이즈 MAE -> 원본노이즈: {mae_noisy:.4f} | 박스: {mae_box:.4f} | 중앙값: {mae_med:.4f}")
+    assert mae_med < mae_box
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+왼쪽 변 (20,10) -> Ix=4.0, Iy=0.0, 각도=0.0 deg
+위쪽 변 (10,20) -> Ix=0.0, Iy=4.0, 각도=90.0 deg
+소금-후추 노이즈 MAE -> 원본노이즈: 0.0419 | 박스: 0.0642 | 중앙값: 0.0050
+....
+
+포스터의 왼쪽 변에서는 오른쪽(``0.0 deg``)으로, 위쪽 변에서는 아래쪽(``90.0 deg``)으로 그래디언트가 정확히 향하며, 소금-후추 노이즈에서는 중앙값 필터의 평균 절대 오차(MAE)가 박스 필터보다 10배 이상 낮게 나오면 정상입니다.
+
+=== 요약 및 자가 점검
+
+이 장에서는 컴퓨터 비전의 출발점인 디지털 영상의 점 처리와 공간 필터링을 배웠습니다.
+
+* **컴퓨터 비전은 역문제**: 2D 픽셀 행렬로부터 3D 세계의 정보를 추론하기 위해, 먼저 노이즈를 제거하고 에지 같은 안정적 구조를 추출합니다.
+* **상관 vs 합성곱**: 합성곱은 커널을 180도 회전시킨 상관이며, 결합법칙과 교환법칙이 성립합니다. 대칭 커널(가우시안, 박스)에서는 두 연산이 같습니다.
+* **가우시안과 분리 가능성**: 2D 가우시안은 1D 가로·세로 커널로 분리되어 연산량을 latexmath:[O(K^2)]에서 latexmath:[O(2K)]로 줄여 줍니다.
+* **소벨 그래디언트**: 스무딩과 차분을 결합해 노이즈에 강한 에지 크기 latexmath:[\sqrt{I_x^2 + I_y^2}]와 방향 latexmath:[\operatorname{atan2}(I_y, I_x)]를 계산합니다.
+* **비선형 중앙값 필터**: 소금-후추 노이즈처럼 극단치가 섞인 경우 선형 필터보다 훨씬 효과적입니다.
+
+****
+.Active Output & Ultralearning Check
+1. **손으로 풀어보기**: latexmath:[5 \times 5] 입력 영상의 모든 픽셀 값이 ``10``일 때, (a) 정규화된 latexmath:[3 \times 3] 가우시안 필터를 **복제(edge) 패딩**으로 적용하면 정중앙 픽셀 값은 얼마입니까? (b) 소벨 커널 ``S_x``를 적용하면 정중앙 픽셀 값은 얼마입니까?
+2. **계산량 비교**: latexmath:[1000 \times 1000] 영상에 latexmath:[21 \times 21] 가우시안 필터를 적용할 때, 2D 직접 합성곱과 1D 분리 합성곱의 총 곱셈 횟수 비율은 몇 배입니까?
+3. **힌트 및 정답**:
+   * 문제 1 정답: (a) 가우시안 커널 원소의 합이 1이므로 상수 영상의 출력은 그대로 ``10``입니다. (b) 상수 영상은 변화율이 없으므로(커널 합이 0) 소벨 출력은 ``0``입니다.
+   * 문제 2 정답: latexmath:[21^2 / (2 \times 21) = 441 / 42 = 10.5]배입니다.
+4. **다음 장 및 실습 연결**: 다음 <<ch-02-pyramids-hough>>에서는 필터링의 시야를 다중 스케일(피라미드)과 주파수 도메인(2D FFT)으로 넓히고, 소벨 그래디언트에서 한 단계 더 나아가 Canny 에지와 허프 변환(Hough Transform)으로 포스터의 직선 테두리를 검출합니다. 이 장과 2장의 내용은 <<lab-pa1>>에서 직접 구현하게 됩니다.
+****

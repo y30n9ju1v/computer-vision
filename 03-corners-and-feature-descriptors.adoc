@@ -1,0 +1,478 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-03-corners-descriptors]]
+== 코너 검출과 지역 특징 서술자
+
+.이 장의 학습 목표
+****
+* 평탄 영역·에지·코너를 작은 창(window)의 이동에 따른 밝기 변화로 구분하고, 왜 **코너(Corner)**가 영상 매칭의 좋은 기준점인지 설명할 수 있습니다.
+* **해리스 코너 검출기(Harris Corner Detector)**의 구조 텐서(Structure Tensor) latexmath:[M]과 응답 함수 latexmath:[R = \det(M) - k(\operatorname{trace}(M))^2]를 손으로 계산하고 NumPy로 구현할 수 있습니다.
+* 회전·조명·스케일 변화에 강건한 **지역 특징 서술자(MOPS, GIST, Textons, HOG, SIFT)**의 설계 원리와 차이를 비교할 수 있습니다.
+* **SIFT 스타일 방향 정렬 서술자**를 직접 만들고, **Lowe의 비율 검정(Ratio Test)**으로 서로 다른 각도에서 찍은 두 영상의 대응점을 매칭할 수 있습니다.
+****
+
+캠퍼스 비전 랩(Campus Vision Lab)에서 두 장의 캠퍼스 벽면 포스터 사진을 찍었다고 가정해 봅시다.
+한 장은 정면에서, 다른 한 장은 약간 옆으로 이동하고 카메라를 살짝 기울여 찍었습니다.
+이 두 사진을 겹쳐 파노라마를 만들거나 포스터 위에 3D 증강현실(AR)을 띄우려면(<<ch-04-homographies>>), 먼저 **왼쪽 사진의 어느 점이 오른쪽 사진의 어느 점과 같은 물리적 위치인지** 알아내야 합니다.
+
+이 문제를 해결하는 컴퓨터 비전의 표준 전략은 두 단계로 나뉩니다.
+
+. **특징점 검출(Detection)**: 두 사진에서 모두 안정적으로 다시 찾을 수 있는 뚜렷한 점(코너·블롭)을 찾습니다.
+. **특징 서술 및 매칭(Description & Matching)**: 각 특징점 주변의 생김새를 조명·회전 변화에 강한 숫자 벡터(서술자)로 요약한 뒤, 가장 비슷한 벡터끼리 짝지어 줍니다.
+
+이 장에서는 CMU 16-385의 5강(Detecting Corners)과 6강(Feature Descriptors)을 따라가며 코너 검출의 수학적 핵심인 해리스 검출기부터 현대 고전 특징 서술자의 결정판인 SIFT와 HOG까지 체계적으로 익힙니다.
+
+=== 왜 에지가 아니라 코너인가?: 지역 특징의 조건
+
+==== 일상 비유: 1,000피스 직소 퍼즐 맞추기
+
+직소 퍼즐을 맞출 때 가장 먼저 어떤 조각부터 집으시나요?
+
+* **파란 하늘 조각 (평탄 영역, Flat)**: 어느 방향으로 조금 옮겨도 똑같은 파란색입니다. 위치를 특정할 수 없습니다.
+* **건물 벽면의 직선 테두리 조각 (에지, Edge)**: 선을 가로지르는 방향으로는 색이 확 바뀌지만, 선을 따라 미끄러지면 모양이 똑같습니다. 이를 **개구 문제(Aperture Problem)**라고 합니다.
+* **창문 모서리나 포스터 꼭짓점 조각 (코너, Corner)**: 가로로 옮겨도, 세로로 옮겨도, 대각선으로 옮겨도 **모든 방향에서 모양이 확 달라집니다.** 위치를 2차원 좌표로 단 하나뿐이게 정확히 짚어낼 수 있습니다!
+
+.개념 흐름 도식: 작은 창(Window)을 이동했을 때의 밝기 변화
+[literal]
+----
+   [평탄 영역 (Flat)]           [에지 (Edge)]              [코너 (Corner)]
+  +------------------+       +------------------+       +------------------+
+  |  . . . . . . .   |       |  . . . | # # #   |       |  . . . . . . .   |
+  |  . [  창  ] . .  |       |  . [   | # ] #   |       |  . . [   +---#   |
+  |  . . . . . . .   |       |  . . . | # # #   |       |  . . . . | # #   |
+  +------------------+       +------------------+       +------------------+
+  모든 방향 변화 없음          선 방향 변화 없음           모든 방향 변화 큼!
+  (λ1 ≈ 0, λ2 ≈ 0)           (λ1 >> λ2 ≈ 0)            (λ1 ≈ λ2 >> 0)
+----
+
+좋은 지역 특징점과 서술자는 다음 세 가지 성질을 갖추어야 합니다.
+
+[cols="2,5", options="header"]
+|===
+| 성질 | 의미
+| **반복성 (Repeatability)** | 시점·조명·크기가 달라져도 두 영상에서 같은 물리적 지점이 다시 검출되어야 합니다.
+| **변별력 (Distinctiveness)** | 서로 다른 지점은 서로 다른 서술자 벡터를 가져야 오매칭을 막을 수 있습니다.
+| **불변성 (Invariance)** | 밝기 변화, 회전, 스케일 변화가 일어나도 서술자 값이 거의 변하지 않아야 합니다.
+|===
+
+=== 해리스 코너 검출기(Harris Corner Detector)
+
+이제 "창을 어느 방향으로 옮겨도 밝기 변화가 크다"는 직관을 수식으로 번역해 봅시다.
+
+==== SSD 오차와 구조 텐서(Structure Tensor)
+
+중심 주변의 가중치 창 latexmath:[w(x, y)](보통 가우시안 창)를 latexmath:[(u, v)]만큼 아주 조금 옮겼을 때 원본 패치와의 밝기 차이 제곱합(SSD, Sum of Squared Differences)은 다음과 같습니다.
+
+[stem]
+++++
+E(u, v) = \sum_{x, y} w(x, y) \bigl[ I(x + u, y + v) - I(x, y) \bigr]^2
+++++
+
+이동량 latexmath:[(u, v)]가 작다고 가정하고 1차 테일러 전개 latexmath:[I(x+u, y+v) \approx I(x, y) + I_x u + I_y v]를 대입하면 놀랍도록 깔끔한 이차형식(Quadratic Form)이 등장합니다.
+
+[stem]
+++++
+E(u, v) \approx \sum_{x, y} w(x, y) (I_x u + I_y v)^2
+= \begin{bmatrix} u & v \end{bmatrix} M \begin{bmatrix} u \\ v \end{bmatrix}
+++++
+
+여기서 2×2 대칭 행렬 latexmath:[M]을 **구조 텐서(Structure Tensor)** 또는 **2차 모멘트 행렬(Second Moment Matrix)**이라고 부릅니다.
+
+[stem]
+++++
+M = \sum_{x, y} w(x, y)
+\begin{bmatrix}
+I_x^2 & I_x I_y \\
+I_x I_y & I_y^2
+\end{bmatrix}
+=
+\begin{bmatrix}
+S_{xx} & S_{xy} \\
+S_{xy} & S_{yy}
+\end{bmatrix}
+++++
+
+행렬 latexmath:[M]의 두 고유값 latexmath:[\lambda_1, \lambda_2 \ge 0]은 밝기 변화가 가장 큰 방향과 가장 작은 방향의 변화율(곡률)을 뜻합니다.
+
+* **평탄 영역**: latexmath:[\lambda_1, \lambda_2] 모두 작음.
+* **에지**: 한쪽만 큼 (latexmath:[\lambda_1 \gg \lambda_2 \approx 0]).
+* **코너**: 둘 다 큼 (latexmath:[\lambda_1 \approx \lambda_2 \gg 0]).
+
+그런데 영상의 수십만 개 픽셀마다 고유값 분해(제곱근 연산 포함)를 수행하면 계산 비용이 큽니다.
+크리스 해리스(Chris Harris)와 마이크 스티븐스(Mike Stephens)는 행렬식 latexmath:[\det(M) = \lambda_1 \lambda_2]과 대각합 latexmath:[\operatorname{trace}(M) = \lambda_1 + \lambda_2]만으로 코너 여부를 판별하는 **해리스 응답 함수(Harris Response)**를 제안했습니다.
+
+[stem]
+++++
+R = \det(M) - k \cdot \bigl(\operatorname{trace}(M)\bigr)^2
+  = \lambda_1 \lambda_2 - k (\lambda_1 + \lambda_2)^2
+++++
+
+보통 경험적 상수 latexmath:[k \in [0.04, 0.06\]]을 사용합니다.
+latexmath:[R]이 큰 양수이면 **코너**, 큰 음수이면 **에지**, 0에 가까우면 **평탄 영역**입니다.
+
+==== 작은 숫자 손계산: 2×2 구조 텐서 ``M``으로 ``R`` 판별하기
+
+상수 latexmath:[k = 0.04]일 때 세 가지 대표 지점의 구조 텐서 latexmath:[M]에 대해 latexmath:[R]을 직접 계산해 봅시다.
+
+. **평탄 영역**: latexmath:[M_{\text{flat}} = \begin{bmatrix} 1 & 0 \\ 0 & 1 \end{bmatrix}]
+   * latexmath:[\det = 1 \times 1 = 1], latexmath:[\operatorname{trace} = 1 + 1 = 2]
+   * latexmath:[R = 1 - 0.04 \times 2^2 = 1 - 0.16 = +0.84] (0에 매우 가까움 → 평탄)
+. **수직 에지**: latexmath:[M_{\text{edge}} = \begin{bmatrix} 100 & 0 \\ 0 & 1 \end{bmatrix}]
+   * latexmath:[\det = 100 \times 1 = 100], latexmath:[\operatorname{trace} = 100 + 1 = 101]
+   * latexmath:[R = 100 - 0.04 \times 101^2 = 100 - 408.04 = -308.04] (큰 음수 → 에지!)
+. **코너**: latexmath:[M_{\text{corner}} = \begin{bmatrix} 100 & 0 \\ 0 & 100 \end{bmatrix}]
+   * latexmath:[\det = 100 \times 100 = 10000], latexmath:[\operatorname{trace} = 100 + 100 = 200]
+   * latexmath:[R = 10000 - 0.04 \times 200^2 = 10000 - 1600 = +8400] (압도적인 양수 → 코너!)
+
+단순한 덧셈과 곱셈 몇 번만으로 평탄(``+0.84``), 에지(``-308.04``), 코너(``+8400``)가 극명하게 갈리는 것을 눈으로 확인할 수 있습니다.
+
+==== 회전 불변성과 스케일 민감성, 그리고 다중 스케일
+
+* **회전 불변성**: 영상을 회전하면 구조 텐서 latexmath:[M]의 타원 방향만 회전할 뿐 고유값 latexmath:[\lambda_1, \lambda_2]는 변하지 않습니다. 따라서 해리스 코너 검출기는 **회전에 불변**합니다.
+* **스케일 민감성**: 반면 영상을 크게 확대하면 작은 창 안에는 코너가 아니라 완만한 직선 에지만 들어오게 됩니다. 즉, 기본 해리스 검출기는 **스케일(크기) 변화에 민감**합니다.
+* **다중 스케일 해결책**: <<ch-02-pyramids-hough>>에서 배운 가우시안 피라미드(스케일 공간) 위에서 **정규화된 라플라시안(Scale-Normalized LoG)** latexmath:[\sigma^2 \nabla^2 G_\sigma] 또는 이를 빠르게 근사한 **가우시안 차(DoG, Difference of Gaussians)** latexmath:[G_{k\sigma} - G_\sigma]의 크기가 극대가 되는 스케일 latexmath:[\sigma^*]를 자동으로 선택합니다.
+
+[WARNING]
+====
+**흔한 실수: 구조 텐서에서 가우시안 윈도우 합산을 빠뜨리는 버그**
+
+각 픽셀에서 바로 `` ``I_x**2`` ``, `` ``I_y**2`` ``, `` ``I_x * I_y`` ``로 2×2 행렬을 만들고 가우시안 블러(윈도우 합산)를 생략하면 어떻게 될까요?
+단일 픽셀의 외적 행렬은 언제나 계수(rank)가 1이므로 `` ``det(M) = I_x^2 I_y^2 - (I_x I_y)^2 = 0`` ``이 되어 코너가 단 하나도 검출되지 않습니다!
+반드시 `` ``I_x**2`` ``, `` ``I_y**2`` ``, `` ``I_x * I_y`` `` 각각에 가우시안 스무딩을 적용해 주변 이웃의 그래디언트를 합산해야 합니다.
+====
+
+==== 실습 코드 1: NumPy 해리스 코너 검출기로 캠퍼스 포스터 4꼭짓점 찾기
+
+NumPy만으로 해리스 코너 검출기를 구현하고, 64×64 합성 캠퍼스 포스터 사각형의 4개 꼭짓점을 정확히 찾아내는지 검증해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def gaussian_blur_separable(img: np.ndarray, sigma: float = 1.0) -> np.ndarray:
+    """분리 가능한 1D 가우시안 커널로 2D 스무딩을 수행합니다."""
+    r = max(1, int(np.ceil(3.0 * sigma)))
+    x = np.arange(-r, r + 1, dtype=np.float64)
+    k = np.exp(-0.5 * (x / sigma) ** 2)
+    k /= k.sum()
+
+    px = np.pad(img, ((0, 0), (r, r)), mode="reflect")
+    tmp = np.zeros_like(img, dtype=np.float64)
+    for i, w in enumerate(k):
+        tmp += w * px[:, i : i + img.shape[1]]
+
+    py = np.pad(tmp, ((r, r), (0, 0)), mode="reflect")
+    out = np.zeros_like(img, dtype=np.float64)
+    for i, w in enumerate(k):
+        out += w * py[i : i + img.shape[0], :]
+    return out  # shape: (H, W)
+
+
+def harris_corner_response(img: np.ndarray, sigma: float = 1.5, k: float = 0.04) -> np.ndarray:
+    """해리스 코너 응답 맵 R을 계산합니다."""
+    # 중앙 차분으로 그래디언트 계산: shape (H, W)
+    iy, ix = np.gradient(img.astype(np.float64))
+
+    # 구조 텐서 성분 계산 후 반드시 가우시안 윈도우 합산(블러) 적용!
+    s_xx = gaussian_blur_separable(ix * ix, sigma=sigma)
+    s_yy = gaussian_blur_separable(iy * iy, sigma=sigma)
+    s_xy = gaussian_blur_separable(ix * iy, sigma=sigma)
+
+    det_m = s_xx * s_yy - s_xy * s_xy
+    trace_m = s_xx + s_yy
+    R = det_m - k * (trace_m ** 2)
+    return R  # shape: (H, W)
+
+
+def detect_corners_nms(R: np.ndarray, thresh_ratio: float = 0.1, radius: int = 4) -> list[tuple[int, int, float]]:
+    """응답 맵 R에서 임계값 필터링 및 2D 비최대 억제(NMS)로 코너 좌표를 추출합니다."""
+    H, W = R.shape
+    thresh = thresh_ratio * R.max()
+    corners = []
+    for y in range(radius, H - radius):
+        for x in range(radius, W - radius):
+            val = R[y, x]
+            if val <= thresh:
+                continue
+            patch = R[y - radius : y + radius + 1, x - radius : x + radius + 1]
+            if val >= patch.max():
+                corners.append((y, x, float(val)))
+    corners.sort(key=lambda item: item[2], reverse=True)
+    return corners
+
+
+if __name__ == "__main__":
+    # 합성 캠퍼스 포스터 영상: (16..47, 20..43) 영역이 밝은 사각형
+    img = np.zeros((64, 64), dtype=np.float64)
+    img[16:48, 20:44] = 200.0  # shape: (64, 64)
+
+    R = harris_corner_response(img, sigma=1.5, k=0.04)
+    corners = detect_corners_nms(R, thresh_ratio=0.1, radius=5)
+
+    print(f"응답 맵 R 범위: min={R.min():.1f} (에지), max={R.max():.1f} (코너)")
+    print(f"검출된 코너 수: {len(corners)}")
+    for idx, (y, x, score) in enumerate(corners, start=1):
+        print(f"  Corner {idx}: (y={y:2d}, x={x:2d}), R={score:10.1f}")
+
+    # 사각형 4개 꼭짓점 근처에서 정확히 4개가 검출되는지 검증
+    expected = [(16, 20), (16, 43), (47, 20), (47, 43)]
+    assert len(corners) == 4, f"4개 코너를 기대했으나 {len(corners)}개 검출됨"
+    for ey, ex in expected:
+        assert any(abs(y - ey) <= 1 and abs(x - ex) <= 1 for y, x, _ in corners), (
+            f"꼭짓점 ({ey}, {ex}) 누락"
+        )
+    print("검증 성공: 포스터 사각형의 4개 꼭짓점을 모두 정확히 검출했습니다.")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+----
+응답 맵 R 범위: min=-1485060.6 (에지), max=11675803.0 (코너)
+검출된 코너 수: 4
+  Corner 1: (y=16, x=20), R=11675803.0
+  Corner 2: (y=16, x=43), R=11675803.0
+  Corner 3: (y=47, x=20), R=11675803.0
+  Corner 4: (y=47, x=43), R=11675803.0
+검증 성공: 포스터 사각형의 4개 꼭짓점을 모두 정확히 검출했습니다.
+----
+* 에지 위에서는 ``R``이 큰 음수(``-1.48e6``)이고, 꼭짓점 4곳에서만 큰 양수(``+1.16e7``)가 나타나 4개 코너가 정확히 1픽셀 오차 없이 검출됩니다.
+
+=== 지역 특징 서술자(Feature Descriptors)의 진화
+
+코너 위치를 찾았다면 이제 각 코너 주변을 숫자 벡터로 요약해 두 사진 사이에서 매칭해야 합니다.
+가장 단순한 아이디어는 코너 주변 8×8 픽셀 밝기를 그대로 64차원 벡터로 늘어놓는 것이지만, 카메라가 10°만 돌아가거나 조명이 조금만 밝아져도 픽셀 값 차이가 폭발해 매칭에 실패합니다.
+이를 극복하기 위해 컴퓨터 비전은 목적에 따라 다양한 특징 서술자를 발전시켜 왔습니다.
+
+[cols="2,3,3,2", options="header"]
+|===
+| 서술자 | 핵심 아이디어 | 강점 / 불변성 | 대표 활용
+| **MOPS** | 주 방향 정렬 → 40×40 패치를 8×8로 다운샘플 → 평균 0, 표준편차 1 정규화 | 구현 단순, 회전 및 선형 밝기 변화 불변 | 파노라마 스티칭
+| **GIST** | 영상 전체를 격자로 나누고 다중 스케일·방향 가버(Gabor) 필터 응답 요약 | 장면 전체의 거친 공간 배치(숲, 복도, 도로) 파악 | 장면 분류, 이미지 검색
+| **Textons** | 필터 뱅크 응답을 K-means로 군집화해 질감의 '기본 단어' 히스토그램 생성 | 반복되는 표면 질감(벽돌, 잔디, 직물) 표현 | 텍스처 인식, BoW(<<ch-07-bow-classification>>)
+| **HOG** | 8×8 셀 단위 그래디언트 방향 히스토그램 + 2×2 블록 L2 정규화 | 물체 외곽선(윤곽) 형태에 매우 강함 | 보행자·차량 탐지
+| **SIFT** | DoG 스케일·주 방향 정렬 + 4×4 셀 × 8방향(128차원) + 0.2 클리핑 정규화 | 스케일·회전·조명·약한 시점 변화에 최강 | AR, 3D 복원, 정밀 매칭
+|===
+
+==== MOPS(Multi-Scale Oriented Patches)의 핵심 트릭
+
+MOPS는 "원시 픽셀 패치를 어떻게 고치면 쓸 만해질까?"에 대한 가장 직관적인 답입니다.
+
+. 검출된 스케일에서 주 그래디언트 방향을 구해 패치를 수평으로 회전 정렬합니다(**회전 불변**).
+. 40×40 패치를 가우시안 블러 후 8×8로 5배 다운샘플링합니다(**미세 위치 오차 완화**).
+. 패치 벡터 latexmath:[\mathbf{p}]에서 평균을 빼고 표준편차로 나눕니다(**선형 조명 변화 latexmath:[aI + b] 불변**).
+
+[stem]
+++++
+\hat{\mathbf{p}} = \frac{\mathbf{p} - \mu(\mathbf{p})}{\sigma(\mathbf{p}) + \epsilon}
+++++
+
+==== HOG(Histogram of Oriented Gradients)와 SIFT의 공통 철학
+
+픽셀 밝기를 직접 쓰는 대신 **그래디언트 방향의 히스토그램**을 쓰면 두 가지 큰 이점이 생깁니다.
+
+* **조명 불변성**: 전체 밝기가 더해져도 미분(그래디언트)은 0이 되어 사라집니다.
+* **작은 위치 이동 허용**: 셀(예: 4×4 또는 8×8 픽셀) 안에서 에지가 1~2픽셀 흔들려도 같은 셀의 같은 방향 빈(bin)에 누적되므로 서술자 벡터가 거의 변하지 않습니다.
+
+=== SIFT(Scale-Invariant Feature Transform) 해부
+
+데이비드 로우(David Lowe)가 제안한 **SIFT**는 딥러닝 이전 컴퓨터 비전 20년을 지배했고, 오늘날에도 정밀한 기하 매칭(<<ch-04-homographies>>, <<ch-05-camera-epipolar>>)의 교과서적 기준으로 쓰입니다.
+
+.개념 흐름 도식: SIFT 4단계 파이프라인
+[literal]
+----
+[1] DoG 스케일 공간 극값 검출      (어느 위치 x, y와 어느 크기 σ가 최적인가?)
+              │
+              ▼
+[2] 키포인트 정밀화 & 필터링       (서브픽셀 보간 + 저대비 및 에지 응답 제거)
+              │
+              ▼
+[3] 주 방향(Orientation) 할당      (36-bin 그래디언트 방향 히스토그램의 피크)
+              │
+              ▼
+[4] 128차원 서술자 생성            (4x4 셀 x 8방향 히스토그램 → L2정규화 → 0.2 클리핑 → 재정규화)
+----
+
+==== 작은 숫자 손계산: 0.2 클리핑 후 재정규화의 마법
+
+SIFT는 128차원 히스토그램 벡터 latexmath:[\mathbf{v}]를 L2 정규화한 뒤, **0.2보다 큰 원소는 0.2로 잘라내고(clipping) 다시 L2 정규화**합니다. 왜 이런 번거로운 단계를 거칠까요?
+
+캠퍼스 포스터 위에 형광등 반사(하이라이트)가 생겨 특정 방향 빈 하나만 비정상적으로 커진 4차원 미니 벡터 latexmath:[\mathbf{v} = [10, 1, 1, 1\]]을 생각해 봅시다.
+
+. 1차 L2 정규화 (latexmath:[\|\mathbf{v}\|_2 = \sqrt{100 + 1 + 1 + 1} \approx 10.15]):
+   `` ``v_norm1 ≈ [0.985, 0.099, 0.099, 0.099]`` `` → 첫 번째 원소 하나가 벡터 전체를 독점합니다.
+. 상한 ``0.2`` 클리핑:
+   `` ``v_clip  ≈ [0.200, 0.099, 0.099, 0.099]`` `` → 과도한 하이라이트 성분의 영향력을 제한합니다.
+. 2차 L2 재정규화 (크기 latexmath:[\approx 0.263]):
+   `` ``v_final ≈ [0.760, 0.376, 0.376, 0.376]`` `` → 나머지 세 방향의 미세한 윤곽 정보가 되살아납니다!
+
+이 간단한 클리핑 덕분에 SIFT는 3D 표면의 비선형 반사광 변화에도 놀라울 만큼 강건해집니다.
+
+==== 특징 매칭과 Lowe의 비율 검정(Ratio Test)
+
+두 영상에서 서술자 집합을 추출했다면, 왼쪽 영상의 서술자 latexmath:[\mathbf{d}_i]에 대해 오른쪽 영상에서 유클리드 거리 latexmath:[\|\mathbf{d}_i - \mathbf{d}'_j\|_2]가 가장 작은 최근접 이웃(1-NN, 거리 latexmath:[d_1])을 찾습니다.
+그런데 캠퍼스 건물 외벽처럼 똑같이 생긴 창문이 20개 늘어서 있다면, 1등 후보와 2등 후보(2-NN, 거리 latexmath:[d_2])의 거리가 거의 비슷해 오매칭이 속출합니다.
+
+**Lowe의 비율 검정(Ratio Test)**은 1등 거리와 2등 거리의 비율이 임계값(보통 ``0.7``~``0.8``)보다 작을 때만 매칭을 채택합니다.
+
+[stem]
+++++
+\frac{d_1}{d_2} < \tau \quad (\text{보통 } \tau = 0.75 \sim 0.8)
+++++
+
+일상 비유로 치면, 시험에서 1등 후보가 2등 후보를 압도적인 격차로 따돌렸을 때만 확신을 갖고 매칭하고, 1등과 2등이 근소하게 다투는 애매한 후보(반복 텍스처)는 과감히 버리는 전략입니다.
+
+==== 실습 코드 2: 방향 정렬 미니 SIFT 서술자와 Lowe 비율 검정 매칭
+
+캠퍼스 포스터의 4개 코너와 이를 90° 회전·밝기 증가시킨 영상의 4개 코너에서 각각 방향 정렬 32차원(2×2 셀 × 8방향) 미니 SIFT 서술자를 추출하고, Lowe의 비율 검정으로 4쌍이 100% 정확하게 매칭되는지 확인해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def compute_grad_mag_ori(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """영상의 그래디언트 크기와 방향(라디안, -pi..pi)을 반환합니다."""
+    iy, ix = np.gradient(img.astype(np.float64))
+    mag = np.hypot(ix, iy)          # shape: (H, W)
+    ori = np.arctan2(iy, ix)        # shape: (H, W)
+    return mag, ori
+
+
+def extract_mini_sift(
+    img: np.ndarray,
+    keypoints: list[tuple[int, int]],
+    patch_radius: int = 8,
+    num_cells: int = 2,
+    num_bins: int = 8,
+) -> np.ndarray:
+    """주 방향 정렬 + 2x2 셀 x 8방향(32차원) 미니 SIFT 서술자를 추출합니다."""
+    mag, ori = compute_grad_mag_ori(img)
+    descriptors = []
+
+    for cy, cx in keypoints:
+        p_mag = mag[cy - patch_radius : cy + patch_radius, cx - patch_radius : cx + patch_radius]
+        p_ori = ori[cy - patch_radius : cy + patch_radius, cx - patch_radius : cx + patch_radius]
+
+        # 1) 주 방향(dominant orientation) 계산: 가중 벡터합 각도
+        dom_ori = np.arctan2(np.sum(p_mag * np.sin(p_ori)), np.sum(p_mag * np.cos(p_ori)))
+
+        # 2) 상대 방향 및 회전 정렬 좌표 계산
+        P = 2 * patch_radius
+        yy, xx = np.mgrid[0:P, 0:P] - (patch_radius - 0.5)
+        cos_a, sin_a = np.cos(-dom_ori), np.sin(-dom_ori)
+        rx = cos_a * xx - sin_a * yy  # 회전 정렬된 x
+        ry = sin_a * xx + cos_a * yy  # 회전 정렬된 y
+        rel_ori = (p_ori - dom_ori) % (2.0 * np.pi)
+
+        # 3) num_cells x num_cells 셀 x num_bins 방향 히스토그램 누적
+        hist = np.zeros((num_cells, num_cells, num_bins), dtype=np.float64)
+        cell_size = P / num_cells
+        bin_width = 2.0 * np.pi / num_bins
+
+        for i in range(P):
+            for j in range(P):
+                ci = int((ry[i, j] + patch_radius) // cell_size)
+                cj = int((rx[i, j] + patch_radius) // cell_size)
+                if 0 <= ci < num_cells and 0 <= cj < num_cells:
+                    b = int(rel_ori[i, j] // bin_width) % num_bins
+                    hist[ci, cj, b] += p_mag[i, j]
+
+        # 4) L2 정규화 -> 0.2 클리핑 -> 재정규화
+        vec = hist.ravel()  # shape: (32,)
+        vec = vec / (np.linalg.norm(vec) + 1e-8)
+        vec = np.clip(vec, 0.0, 0.2)
+        vec = vec / (np.linalg.norm(vec) + 1e-8)
+        descriptors.append(vec)
+
+    return np.vstack(descriptors)  # shape: (N_kp, 32)
+
+
+def match_lowe_ratio(desc1: np.ndarray, desc2: np.ndarray, ratio_thresh: float = 0.8):
+    """Lowe의 비율 검정으로 desc1 -> desc2 대응쌍을 찾습니다."""
+    # 쌍별 유클리드 거리 행렬: shape (N1, N2)
+    dists = np.linalg.norm(desc1[:, None, :] - desc2[None, :, :], axis=2)
+    matches = []
+    for i in range(len(desc1)):
+        order = np.argsort(dists[i])
+        best_idx, second_idx = int(order[0]), int(order[1])
+        ratio = dists[i, best_idx] / (dists[i, second_idx] + 1e-8)
+        if ratio < ratio_thresh:
+            matches.append((i, best_idx, float(dists[i, best_idx]), float(ratio)))
+    return matches
+
+
+if __name__ == "__main__":
+    # 비대칭 무늬를 가진 64x64 캠퍼스 포스터 합성 (4개 꼭짓점마다 주변 패턴이 다름)
+    img1 = np.zeros((64, 64), dtype=np.float64)
+    img1[16:48, 16:48] = 150.0
+    img1[16:26, 16:28] = 240.0   # 좌상단: 밝은 로고 블록
+    img1[16:24, 38:48] = 80.0    # 우상단: 어두운 태그
+    img1[38:48, 16:22] = 60.0    # 좌하단: 세로 띠
+    img1[40:48, 36:48] = 220.0   # 우하단: 가로 띠
+
+    kp1 = [(16, 16), (16, 47), (47, 16), (47, 47)]
+
+    # 영상 2: 반시계 90도 회전 + 밝기 1.3배 + 오프셋 +20 (조명·회전 동시 변화)
+    img2 = np.rot90(img1, k=1) * 1.3 + 20.0
+    # np.rot90(k=1) 좌표 변환: (y, x) -> (W - 1 - x, y)
+    kp2 = [(63 - x, y) for (y, x) in kp1]
+
+    desc1 = extract_mini_sift(img1, kp1)  # shape: (4, 32)
+    desc2 = extract_mini_sift(img2, kp2)  # shape: (4, 32)
+
+    matches = match_lowe_ratio(desc1, desc2, ratio_thresh=0.8)
+    print(f"추출된 서술자 shape: {desc1.shape}")
+    print(f"Lowe Ratio Test 통과 매칭 수: {len(matches)} / {len(kp1)}")
+    for i, j, d1, ratio in matches:
+        print(f"  kp1[{i}] {kp1[i]} <-> kp2[{j}] {kp2[j]} | d1={d1:.4f}, ratio={ratio:.3f}")
+
+    assert len(matches) == 4 and all(i == j for i, j, _, _ in matches), "매칭 오류!"
+    print("검증 성공: 90도 회전과 조명 변화 속에서도 4개 코너를 100% 정확히 매칭했습니다.")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+----
+추출된 서술자 shape: (4, 32)
+Lowe Ratio Test 통과 매칭 수: 4 / 4
+  kp1[0] (16, 16) <-> kp2[0] (47, 16) | d1=0.0000, ratio=0.000
+  kp1[1] (16, 47) <-> kp2[1] (16, 16) | d1=0.0000, ratio=0.000
+  kp1[2] (47, 16) <-> kp2[2] (47, 47) | d1=0.0000, ratio=0.000
+  kp1[3] (47, 47) <-> kp2[3] (16, 47) | d1=0.0000, ratio=0.000
+검증 성공: 90도 회전과 조명 변화 속에서도 4개 코너를 100% 정확히 매칭했습니다.
+----
+* 밝기가 ``1.3배 + 20``만큼 달라지고 영상이 ``90°`` 회전했음에도, 주 방향 정렬과 L2 정규화 덕분에 4개 코너의 서술자 거리 ``d1``이 ``0.0000``에 수렴하며 100% 정확히 매칭됩니다.
+
+=== 요약 및 자가 점검
+
+[cols="2,4,3", options="header"]
+|===
+| 핵심 개념 | 원리 요약 | 실전 활용
+| 해리스 코너 검출기 | 구조 텐서 latexmath:[M]의 두 고유값이 모두 큰 지점을 latexmath:[R = \det(M) - k(\operatorname{trace}(M))^2]로 고속 판별. | 특징점 추적, 카메라 보정
+| 다중 스케일 (LoG / DoG) | 스케일 공간에서 정규화 라플라시안 극값을 찾아 특징의 고유 크기 latexmath:[\sigma^*]를 자동 결정. | 크기가 다른 물체 매칭
+| 지역 서술자 (MOPS, HOG, SIFT) | 주 방향 정렬 + 셀 단위 그래디언트 방향 히스토그램 + L2 정규화/클리핑으로 불변성 확보. | 파노라마, AR, 객체 탐지
+| Lowe 비율 검정 | latexmath:[d_1 / d_2 < \tau] 조건으로 반복 텍스처의 애매한 오매칭 제거. | RANSAC 전처리(<<ch-04-homographies>>)
+|===
+
+.Active Output & Ultralearning Check
+****
+**1. 손으로 풀어보는 확인 문제**
+
+* **Q1 (해리스 응답)**: 어떤 픽셀의 구조 텐서가 latexmath:[M = \begin{bmatrix} 50 & 0 \\ 0 & 50 \end{bmatrix}]이고 latexmath:[k = 0.04]일 때, 해리스 응답 latexmath:[R]은 얼마이며 이 지점은 평탄·에지·코너 중 무엇일까요?
+* **Q2 (MOPS 정규화)**: 어떤 8×8 패치의 모든 픽셀 밝기를 2배로 키우고 ``+30``을 더했습니다. MOPS 정규화 latexmath:[(\mathbf{p}-\mu)/\sigma]를 적용하면 정규화된 벡터는 바뀔까요, 그대로일까요?
+* **Q3 (Lowe 비율 검정)**: 특징점 A의 최근접 거리가 ``d1 = 0.20, d2 = 0.22``이고, 특징점 B는 ``d1 = 0.25, d2 = 0.60``입니다. 임계값 ``0.8``일 때 어느 점이 더 신뢰할 만한 매칭인가요?
+
+**2. 힌트 및 정답 확인**
+
+* **A1**: latexmath:[\det(M) = 2500], latexmath:[\operatorname{trace}(M) = 100]이므로 latexmath:[R = 2500 - 0.04 \times 100^2 = 2500 - 400 = +2100]입니다. 큰 양수이므로 **코너**입니다.
+* **A2**: **그대로입니다.** 모든 값에 ``+30``을 더하면 평균 latexmath:[\mu]도 ``+30``만큼 커져 상쇄되고, 2배를 곱하면 분자와 표준편차 latexmath:[\sigma]가 동시에 2배가 되어 약분됩니다.
+* **A3**: A의 비율은 ``0.20 / 0.22 ≈ 0.91``로 기각되고, B의 비율은 ``0.25 / 0.60 ≈ 0.42 < 0.8``이므로 **특징점 B**가 훨씬 신뢰할 수 있는 매칭입니다. (절대 거리 ``d1``만 보면 A가 더 작지만, A는 반복 패턴 때문에 2등과 변별이 안 됩니다!)
+
+**3. 다음 단계 연결**
+
+* 이제 Part 1의 이론을 모두 마쳤습니다. 바로 이어지는 <<lab-pa1>>에서 영상 필터링과 허프 변환 파이프라인을 직접 완성해 보세요.
+* Part 2의 <<ch-04-homographies>>에서는 이 장에서 매칭한 대응점 쌍을 이용해 **호모그래피(Homography)**를 추정하고, 캠퍼스 벽면 포스터 위에 증강현실(AR)을 합성하는 방법을 배웁니다.
+****

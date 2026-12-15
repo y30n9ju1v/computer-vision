@@ -1,0 +1,455 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-07-bow-classification]]
+== 이미지 분류와 Bag of Visual Words
+
+지금까지 Part 1과 Part 2에서는 캠퍼스 비전 랩(Campus Vision Lab)의 사진에서 필터링으로 에지를 뽑고, 코너와 특징 기술자를 찾고, 호모그래피로 AR 포스터를 붙이고, 두 대의 카메라로 조각상의 3D 형상을 복원했습니다. 이제 Part 3에서는 컴퓨터 비전의 또 다른 거대한 기둥인 **인식(Recognition)**으로 넘어갑니다.
+
+캠퍼스 곳곳에서 찍은 수천 장의 사진을 '강의실(classroom)', '복도(corridor)', '야외 광장(plaza)'으로 자동 분류하려면 어떻게 해야 할까요? 이 장은 CMU 16-385의 **Lectures 13–14(Image Classification)**를 다룹니다. 딥러닝(<<ch-08-neural-nets>>, <<ch-09-cnns>>)이 등장하기 전 컴퓨터 비전을 지배했던 가장 우아한 고전적 파이프라인인 **시각 단어 주머니(Bag of Visual Words, BoW)**, **필터 뱅크(Filter Bank)**, **K-means 시각 사전**, **공간 피라미드 매칭(Spatial Pyramid Matching, SPM)**, 그리고 **k-NN·Naive Bayes·SVM 분류기**를 밑바닥부터 익힙니다.
+
+.이 장의 학습 목표
+****
+* 이미지 분류가 단순 픽셀 비교로 풀리지 않는 이유(의미적 간극과 6대 변이 요인)를 설명할 수 있습니다.
+* 문서 분류의 Bag of Words 비유를 통해 필터 뱅크 → K-means 시각 사전 → 시각 단어 히스토그램으로 이어지는 BoW 파이프라인을 설계할 수 있습니다.
+* 순수 BoW가 공간 배치를 잃어버리는 한계를 이해하고, 공간 피라미드 매칭(SPM)의 차원과 가중치를 손계산과 코드로 검증할 수 있습니다.
+* 히스토그램 거리 척도(L1, L2, 히스토그램 교차, 카이제곱)와 세 가지 대표 분류기(k-NN, Naive Bayes, 선형 SVM)의 원리와 장단점을 비교할 수 있습니다.
+****
+
+=== 이미지 분류가 어려운 이유와 Bag of Words 발상
+
+인간은 사진을 0.1초만 보아도 "캠퍼스 복도다" 혹은 "야외 광장이다"라고 즉시 알아챕니다. 하지만 컴퓨터에게 이미지는 그저 ``(H, W, 3)`` 크기의 0~255 숫자 격자일 뿐입니다. 카메라가 몇 센티미터만 움직여도 모든 픽셀 숫자가 통째로 바뀝니다. 이처럼 **저수준 픽셀 값과 고수준 의미 라벨 사이의 거대한 단절**을 **의미적 간극(semantic gap)**이라고 합니다.
+
+[cols="2,4", options="header"]
+|===
+| 변이 요인 | 캠퍼스 비전 랩에서의 구체적 사례
+
+| 시점 변화 (Viewpoint)
+| 같은 강의실을 문 앞에서 찍을 때와 칠판 쪽에서 찍을 때 픽셀 배치가 완전히 달라짐
+
+| 조명 변화 (Illumination)
+| 맑은 정오의 광장과 흐린 저녁 가로등 아래 광장은 밝기와 색온도가 극단적으로 다름
+
+| 스케일과 변형 (Scale & Deformation)
+| 가까이 찍은 나무와 멀리서 찍은 나무, 바람에 흔들리는 현수막
+
+| 가려짐 (Occlusion)
+| 복도 사진 앞을 지나가는 학생이 벽과 바닥의 절반을 가림
+
+| 배경 혼잡 (Background Clutter)
+| 게시판 포스터와 비슷한 색의 벽돌이 섞여 전경과 배경이 구분되지 않음
+
+| 클래스 내 변이 (Intra-class Variation)
+| 계단식 대형 강의실과 소형 세미나실은 생김새가 달라도 모두 '강의실' 클래스임
+|===
+
+그렇다면 픽셀을 통째로 비교하는 대신 어떤 표현을 써야 할까요? 자연어 처리(NLP)의 **문서 분류(Bag of Words)**에서 훌륭한 힌트를 얻을 수 있습니다. 어떤 문서가 '스포츠 기사'인지 '요리 레시피'인지 분류할 때, 문법 구조를 완벽히 해석하지 않더라도 문서 안에 ``축구``, ``골``, ``경기장`` 같은 단어가 몇 번 등장했는지 **단어 빈도표(히스토그램)**만 세어 보면 놀라울 정도로 정확하게 분류됩니다.
+
+이 아이디어를 이미지로 옮긴 것이 바로 **Bag of Visual Words(BoW)**입니다. 이미지에는 미리 정해진 단어가 없으므로, 먼저 이미지의 작은 조각(필터 응답이나 국소 패치)들을 모아 비슷한 것끼리 묶어 **시각 단어 사전(Visual Dictionary / Vocabulary)**을 직접 만듭니다. 그다음 새 이미지가 들어오면 각 픽셀(또는 패치)이 사전의 몇 번 시각 단어에 가장 가까운지 라벨을 붙이고, 전체 이미지에서 각 시각 단어가 몇 번 나왔는지 히스토그램으로 요약합니다.
+
+[literal]
+....
+[개념 흐름 도식: Bag of Visual Words (BoW) + SPM 분류 파이프라인]
+
+  (1) 훈련 이미지들 --> [필터 뱅크 / 국소 특징] --> 픽셀별 특징 벡터 추출
+                                                        |
+                                                        v
+                                              [K-means 군집화]
+                                                        |
+                                                        v
+                                            시각 단어 사전 (K개 중심점)
+                                                        |
+  (2) 새 이미지 ------> [필터 뱅크] --> 각 픽셀을 가장 가까운 단어 ID로 양자화
+                                                        |
+                                                        v
+                                            시각 단어 맵 (wordmap: H x W)
+                                                        |
+                                                        v
+                                        [공간 피라미드 매칭(SPM) 히스토그램]
+                                                        |
+                                                        v
+                                      [분류기: k-NN / Naive Bayes / SVM] --> 장면 라벨!
+....
+
+=== 텍스처 표현과 필터 뱅크(Filter Bank)
+
+시각 단어를 만들기 위한 첫 재료는 각 픽셀 주변의 국소 질감(texture)을 수치화한 특징 벡터입니다. <<ch-01-filtering>>에서 배운 가우시안 필터와 미분 필터, 그리고 <<ch-03-corners-descriptors>>의 Texton 개념을 그대로 확장해 여러 종류와 스케일(latexmath:[\sigma])의 선형 필터를 한꺼번에 묶어 적용하는 것을 **필터 뱅크(filter bank)**라고 합니다.
+
+CMU 16-385의 표준 4종 기본 필터는 다음과 같습니다.
+
+* **가우시안(Gaussian, latexmath:[G_\sigma])**: 해당 스케일에서의 평균 밝기·색상(부드러운 영역 포착).
+* **라플라시안 오브 가우시안(LoG, latexmath:[\nabla^2 G_\sigma])**: 둥근 반점(blob)이나 점상 텍스처 포착.
+* **x방향 가우시안 1차 미분(latexmath:[\partial G_\sigma / \partial x])**: 수직 에지(복도 기둥, 문틀) 포착.
+* **y방향 가우시안 1차 미분(latexmath:[\partial G_\sigma / \partial y])**: 수평 에지(칠판 테두리, 계단, 지평선) 포착.
+
+만약 컬러 이미지(3채널, 예: Lab 색공간)에 대해 4개 스케일(latexmath:[\sigma \in \{1, 2, 4, 8\}])로 위 4종 필터를 모두 적용하면, 각 픽셀은 latexmath:[3 \times 4 \times 4 = 48]차원의 풍부한 필터 응답 벡터를 갖게 됩니다. (일반적으로 미분 필터는 밝기 채널에만 적용해 20차원 등으로 경량화하기도 합니다.)
+
+=== 시각 단어 사전(Visual Dictionary)과 K-means 군집화
+
+수십 장의 훈련 이미지에서 추출한 수만 개의 픽셀 필터 응답 벡터 latexmath:[\{\mathbf{x}_1, \dots, \mathbf{x}_N\} \subset \mathbb{R}^D]를 대표하는 latexmath:[K]개의 시각 단어 중심점 latexmath:[\{\boldsymbol{\mu}_1, \dots, \boldsymbol{\mu}_K\}]을 찾기 위해 **K-means 군집화**를 사용합니다. K-means는 각 데이터 점이 자신이 속한 클러스터 중심까지의 제곱 거리의 합을 최소화합니다.
+
+[stem]
+++++
+\min_{\{\boldsymbol{\mu}_1, \dots, \boldsymbol{\mu}_K\}} \sum_{i=1}^{N} \min_{k \in \{1, \dots, K\}} \left\| \mathbf{x}_i - \boldsymbol{\mu}_k \right\|_2^2
+++++
+
+알고리즘은 두 단계를 수렴할 때까지 번갈아 반복합니다.
+
+* **1단계(할당, Assignment)**: 각 데이터 점 latexmath:[\mathbf{x}_i]를 유클리드 거리가 가장 가까운 중심점 latexmath:[\boldsymbol{\mu}_k]에 배정합니다.
+* **2단계(갱신, Update)**: 각 클러스터 latexmath:[k]에 배정된 점들의 평균으로 새 중심점 latexmath:[\boldsymbol{\mu}_k]를 이동시킵니다.
+
+.손계산 예제: 2차원 필터 응답 4개 점의 K-means 1회 반복
+****
+각 픽셀이 ``(수직 에지 응답, 수평 에지 응답)`` 2차원 벡터로 표현된다고 합시다. 네 픽셀이 latexmath:[\mathbf{x}_1=(1, 0), \mathbf{x}_2=(2, 0), \mathbf{x}_3=(0, 4), \mathbf{x}_4=(0, 6)]이고, 초기 중심점이 latexmath:[\boldsymbol{\mu}_1=(1, 1)], latexmath:[\boldsymbol{\mu}_2=(0, 3)]이라 합시다.
+
+* **할당 단계**:
+  - latexmath:[\mathbf{x}_1=(1,0)]: latexmath:[\boldsymbol{\mu}_1]까지 제곱거리 latexmath:[0^2+1^2=1], latexmath:[\boldsymbol{\mu}_2]까지 latexmath:[1^2+3^2=10] → 클러스터 1
+  - latexmath:[\mathbf{x}_2=(2,0)]: latexmath:[\boldsymbol{\mu}_1]까지 latexmath:[1^2+1^2=2], latexmath:[\boldsymbol{\mu}_2]까지 latexmath:[2^2+3^2=13] → 클러스터 1
+  - latexmath:[\mathbf{x}_3=(0,4)]: latexmath:[\boldsymbol{\mu}_1]까지 latexmath:[1^2+3^2=10], latexmath:[\boldsymbol{\mu}_2]까지 latexmath:[0^2+1^2=1] → 클러스터 2
+  - latexmath:[\mathbf{x}_4=(0,6)]: latexmath:[\boldsymbol{\mu}_1]까지 latexmath:[1^2+5^2=26], latexmath:[\boldsymbol{\mu}_2]까지 latexmath:[0^2+3^2=9] → 클러스터 2
+* **갱신 단계**:
+  - 새 latexmath:[\boldsymbol{\mu}_1 = \frac{(1,0)+(2,0)}{2} = (1.5, 0.0)] (수직 에지 대표 단어!)
+  - 새 latexmath:[\boldsymbol{\mu}_2 = \frac{(0,4)+(0,6)}{2} = (0.0, 5.0)] (수평 에지 대표 단어!)
+
+단 한 번의 반복으로 수직 에지 픽셀과 수평 에지 픽셀이 깔끔하게 두 개의 시각 단어로 분리되었습니다.
+****
+
+아래 코드는 NumPy만으로 간단한 3채널 필터 응답(평균 밝기, 수직 에지, 수평 에지)을 뽑고, K-means로 시각 단어 사전을 학습해 '수직 줄무늬(복도 기둥)' 이미지와 '수평 줄무늬(강의실 칠판)' 이미지의 시각 단어 히스토그램이 어떻게 달라지는지 확인합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def extract_simple_filter_responses(img):
+    """그레이스케일 이미지 (H, W)에서 [밝기, |dx|, |dy|] 3차원 필터 응답 (H, W, 3)을 추출합니다."""
+    pad = np.pad(img, 1, mode="edge")
+    dx = np.abs(pad[1:-1, 2:] - pad[1:-1, :-2]) * 0.5
+    dy = np.abs(pad[2:, 1:-1] - pad[:-2, 1:-1]) * 0.5
+    return np.stack([img, dx, dy], axis=-1)  # shape: (H, W, 3)
+
+
+def kmeans_numpy(X, k, n_iters=25, seed=0):
+    """데이터 (N, D)에 대해 K-means 군집화를 수행해 중심점 (K, D)을 반환합니다."""
+    rng = np.random.default_rng(seed)
+    idx = rng.choice(X.shape[0], size=k, replace=False)
+    centers = X[idx].copy()  # shape: (K, D)
+    for _ in range(n_iters):
+        # (N, 1, D) - (1, K, D) -> 거리 제곱 (N, K)
+        dists = np.sum((X[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+        labels = np.argmin(dists, axis=1)
+        new_centers = centers.copy()
+        for c in range(k):
+            mask = labels == c
+            if np.any(mask):
+                new_centers[c] = X[mask].mean(axis=0)
+        if np.allclose(new_centers, centers, atol=1e-5):
+            break
+        centers = new_centers
+    return centers
+
+
+def encode_bow_histogram(img, centers):
+    """이미지의 필터 응답을 시각 단어 사전 centers (K, D)로 양자화해 L1 정규화 히스토그램을 반환합니다."""
+    resp = extract_simple_filter_responses(img).reshape(-1, centers.shape[1])  # shape: (H*W, 3)
+    dists = np.sum((resp[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+    words = np.argmin(dists, axis=1)
+    hist = np.bincount(words, minlength=centers.shape[0]).astype(np.float64)
+    return hist / hist.sum()  # shape: (K,)
+
+
+if __name__ == "__main__":
+    y, x = np.meshgrid(np.arange(32), np.arange(32), indexing="ij")
+    img_vertical = (np.sin(2 * np.pi * x / 8.0) > 0).astype(np.float64)    # 복도 수직 기둥 패턴
+    img_horizontal = (np.sin(2 * np.pi * y / 8.0) > 0).astype(np.float64)  # 강의실 수평 패턴
+
+    # 두 이미지에서 필터 응답을 모아 K=4 시각 단어 사전 학습
+    feats = np.vstack([
+        extract_simple_filter_responses(img_vertical).reshape(-1, 3),
+        extract_simple_filter_responses(img_horizontal).reshape(-1, 3),
+    ])  # shape: (2048, 3)
+    dictionary = kmeans_numpy(feats, k=4, seed=42)
+
+    h_vert = encode_bow_histogram(img_vertical, dictionary)
+    h_horz = encode_bow_histogram(img_horizontal, dictionary)
+    # 히스토그램 교차 유사도: sum(min(h1, h2))
+    inter_same = np.sum(np.minimum(h_vert, h_vert))
+    inter_diff = np.sum(np.minimum(h_vert, h_horz))
+
+    print(f"사전 shape: {dictionary.shape}")
+    print(f"수직 패턴 히스토그램: {np.round(h_vert, 3)}")
+    print(f"수평 패턴 히스토그램: {np.round(h_horz, 3)}")
+    print(f"유사도(동일 vs 서로 다름): {inter_same:.3f} vs {inter_diff:.3f}")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+사전 shape: (4, 3)
+수직 패턴 히스토그램: [0.375 0.    0.375 0.25 ]
+수평 패턴 히스토그램: [0.375 0.25  0.375 0.   ]
+유사도(동일 vs 서로 다름): 1.000 vs 0.750
+....
+
+두 패턴이 평탄한 영역(밝은 면·어두운 면)은 공유하지만, 수직 에지 단어와 수평 에지 단어의 빈도가 정확히 갈려 서로 다른 히스토그램을 형성합니다.
+
+=== 공간 정보의 복원: 공간 피라미드 매칭(SPM)
+
+순수 Bag of Words에는 치명적인 약점이 하나 있습니다. 단어의 **등장 빈도**만 세고 **어디에 위치했는지**는 완전히 버린다는 점입니다. 예를 들어 캠퍼스 야외 광장 사진은 위쪽에 '하늘' 시각 단어가, 아래쪽에 '보도블록' 시각 단어가 몰려 있습니다. 그런데 이 사진을 180도 거꾸로 뒤집어도 전체 히스토그램은 100% 똑같아집니다!
+
+Lazebnik 등(2006)이 제안한 **공간 피라미드 매칭(Spatial Pyramid Matching, SPM)**은 이 문제를 놀라울 만큼 간단하고 효과적으로 해결합니다. 이미지를 레벨 latexmath:[\ell = 0, 1, \dots, L]에 따라 점점 더 잘게 격자(grid)로 나누어 각 칸마다 별도의 히스토그램을 계산한 뒤, 가중치를 곱해 하나의 긴 벡터로 이어 붙이는 것입니다.
+
+* **레벨 0 (latexmath:[1 \times 1 = 1]칸)**: 이미지 전체 히스토그램 (전역 비율 포착)
+* **레벨 1 (latexmath:[2 \times 2 = 4]칸)**: 상좌/상우/하좌/하우 4분면 히스토그램 (위=하늘, 아래=바닥 구분!)
+* **레벨 2 (latexmath:[4 \times 4 = 16]칸)**: 더 세밀한 16개 영역 히스토그램
+
+세밀한 레벨에서 일치하는 것이 거친 레벨에서 일치하는 것보다 더 강한 증거이므로, 깊은 레벨일수록 더 큰 가중치 latexmath:[w_\ell]을 부여합니다. 총 레벨이 latexmath:[L] (즉, latexmath:[0, 1, \dots, L]의 latexmath:[L+1]개 계층)일 때 표준 가중치와 총 특징 차원은 다음과 같습니다.
+
+[stem]
+++++
+w_\ell =
+\begin{cases}
+2^{-L}, & \ell = 0 \\
+2^{\ell - L - 1}, & \ell \ge 1
+\end{cases}
+\qquad
+\text{총 특징 차원} = K \sum_{\ell=0}^{L} 4^\ell = K \cdot \frac{4^{L+1} - 1}{3}
+++++
+
+.손계산 예제: 3-레벨 SPM(latexmath:[L=2])의 차원과 가중치
+****
+시각 단어 수 latexmath:[K = 10], 최대 레벨 latexmath:[L = 2] (레벨 0, 1, 2)라고 합시다.
+
+* **총 칸 수**: latexmath:[1 + 4 + 16 = 21]칸 → 총 특징 차원은 latexmath:[10 \times 21 = 210]차원입니다.
+* **레벨별 가중치**:
+  - 레벨 0: latexmath:[w_0 = 2^{-2} = 1/4 = 0.25]
+  - 레벨 1: latexmath:[w_1 = 2^{1-2-1} = 2^{-2} = 1/4 = 0.25]
+  - 레벨 2: latexmath:[w_2 = 2^{2-2-1} = 2^{-1} = 1/2 = 0.50]
+* **정규화 불변량**: 각 레벨에서 모든 칸의 빈도를 **전체 이미지 픽셀 수**로 나누어 정규화하면(즉, 각 레벨의 모든 칸 합이 1이 되도록), 가중치 합이 latexmath:[0.25 + 0.25 + 0.50 = 1.0]이므로 **최종 SPM 벡터 전체 원소의 합도 정확히 1.0**이 됩니다! 이 성질은 <<lab-pa4>>에서 매우 유용한 ``assert`` 디버깅 기준이 됩니다.
+****
+
+다음 코드는 시각 단어 맵 ``wordmap``에서 3-레벨 SPM 벡터를 계산하고, 위=하늘/아래=바닥인 광장 사진과 상하가 뒤집힌 사진이 순수 BoW에서는 구별되지 않지만 SPM에서는 확연히 구별됨을 보여 줍니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def compute_spm_feature(wordmap, dict_size, max_level=2):
+    """시각 단어 맵 (H, W)에서 L1 정규화된 SPM 특징 벡터를 계산합니다."""
+    h, w = wordmap.shape
+    total_pixels = float(h * w)
+    features = []
+
+    for level in range(max_level + 1):
+        weight = 2.0 ** (-max_level) if level == 0 else 2.0 ** (level - max_level - 1)
+        grid = 2 ** level
+        row_splits = np.array_split(np.arange(h), grid)
+        col_splits = np.array_split(np.arange(w), grid)
+        for rs in row_splits:
+            for cs in col_splits:
+                cell = wordmap[np.ix_(rs, cs)].ravel()
+                hist = np.bincount(cell, minlength=dict_size).astype(np.float64)
+                # 전체 이미지 픽셀 수로 나누고 레벨 가중치 적용
+                features.append(weight * (hist / total_pixels))
+
+    spm_vec = np.concatenate(features)  # shape: (dict_size * (4**(max_level+1)-1)//3,)
+    return spm_vec
+
+
+if __name__ == "__main__":
+    # 단어 0=하늘, 단어 1=바닥인 32x32 캠퍼스 광장 wordmap
+    wm_normal = np.zeros((32, 32), dtype=int)
+    wm_normal[16:, :] = 1
+    wm_flipped = wm_normal[::-1, :].copy()  # 상하 반전!
+
+    bow_norm = compute_spm_feature(wm_normal, dict_size=2, max_level=0)
+    bow_flip = compute_spm_feature(wm_flipped, dict_size=2, max_level=0)
+
+    spm_norm = compute_spm_feature(wm_normal, dict_size=2, max_level=2)
+    spm_flip = compute_spm_feature(wm_flipped, dict_size=2, max_level=2)
+
+    sim_bow = np.sum(np.minimum(bow_norm, bow_flip))
+    sim_spm = np.sum(np.minimum(spm_norm, spm_flip))
+
+    print(f"SPM 벡터 차원: {spm_norm.shape[0]}, 원소 합: {spm_norm.sum():.4f}")
+    print(f"순수 BoW (L=0) 유사도 (정상 vs 상하반전): {sim_bow:.3f}  <-- 구별 실패!")
+    print(f"3-레벨 SPM (L=2) 유사도 (정상 vs 상하반전): {sim_spm:.3f}  <-- 공간 배치 차이 포착!")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+SPM 벡터 차원: 42, 원소 합: 1.0000
+순수 BoW (L=0) 유사도 (정상 vs 상하반전): 1.000  <-- 구별 실패!
+3-레벨 SPM (L=2) 유사도 (정상 vs 상하반전): 0.250  <-- 공간 배치 차이 포착!
+....
+
+레벨 0(가중치 0.25)만 겹치고 레벨 1·2(가중치 합 0.75)는 완전히 어긋나므로 SPM 유사도가 1.000에서 0.250으로 뚝 떨어집니다.
+
+=== 히스토그램 비교와 분류기: k-NN, Naive Bayes, SVM
+
+모든 이미지를 같은 길이의 SPM 특징 벡터 latexmath:[\mathbf{h} \in \mathbb{R}^M]로 바꿨다면 이제 분류기를 학습시킬 차례입니다. 먼저 두 히스토그램 latexmath:[\mathbf{p}, \mathbf{q}] 사이의 거리(또는 유사도)를 재는 대표 척도를 정리합니다.
+
+[cols="2,3,3", options="header"]
+|===
+| 척도 | 수식 | 특징 및 BoW 적합성
+
+| 유클리드 거리 (L2)
+| latexmath:[\sqrt{\sum_i (p_i - q_i)^2}]
+| 큰 빈도 차이에 민감; 히스토그램에는 다소 취약
+
+| 맨해튼 거리 (L1)
+| latexmath:[\sum_i \lvert p_i - q_i \rvert]
+| 확률 분포 비교에 안정적
+
+| 히스토그램 교차 (Intersection)
+| latexmath:[\sum_i \min(p_i, q_i)]
+| **유사도**(클수록 가까움). L1 정규화 시 ``[0, 1]`` 범위, SPM 표준 척도
+
+| 카이제곱 거리 (latexmath:[\chi^2])
+| latexmath:[\frac{1}{2}\sum_i \frac{(p_i - q_i)^2}{p_i + q_i + \epsilon}]
+| 빈도가 작은 희소 시각 단어의 차이를 적절히 증폭해 매우 우수
+|===
+
+이 특징 벡터 위에 올릴 수 있는 대표적인 세 가지 분류기를 비교해 봅시다.
+
+* **k-최근접 이웃(k-Nearest Neighbors, k-NN)**: 훈련 데이터를 그대로 저장해 두고, 테스트 이미지가 들어오면 가장 가까운 latexmath:[k]개의 훈련 샘플을 찾아 다수결로 라벨을 결정합니다. 학습 시간이 0이고 구현이 아주 쉽지만, 데이터가 많아질수록 예측이 느려지고 차원의 저주에 약합니다.
+* **나이브 베이즈(Naive Bayes)**: 각 시각 단어가 클래스 latexmath:[c] 조건하에 서로 독립적으로 등장한다고 가정하고 베이즈 정리로 latexmath:[P(c \mid \mathbf{h}) \propto P(c) \prod_i P(w_i \mid c)^{h_i}]를 계산합니다. 매우 빠르고 통계적으로 깔끔하지만 단어 간 상관관계를 무시합니다.
+* **선형 서포트 벡터 머신(Linear SVM)**: 두 클래스를 나누는 초평면 latexmath:[\mathbf{w}^\top \mathbf{x} + b = 0] 중 양쪽 클래스와의 여백(**마진**, latexmath:[2 / \|\mathbf{w}\|_2])을 **최대화**하는 경계를 찾습니다. 소프트 마진 SVM은 L2 정규화와 힌지 손실(hinge loss)의 합을 최소화합니다.
+
+[stem]
+++++
+\min_{\mathbf{w}, b}\; \frac{1}{2}\|\mathbf{w}\|_2^2 + C \sum_{i=1}^{N} \max\!\left(0,\; 1 - y_i(\mathbf{w}^\top \mathbf{x}_i + b)\right)
+++++
+
+[WARNING]
+====
+**사전 크기 ``K``와 과적합(Overfitting) 주의**
+
+* 시각 단어 수 ``K``가 너무 작으면(예: ``K = 5``) 서로 다른 물체나 질감이 같은 단어로 뭉개져 표현력이 떨어집니다(**과소적합**).
+* 반대로 ``K``가 너무 크면(예: ``K = 5000``) 같은 물체도 미세한 노이즈 때문에 다른 단어로 배정되어 히스토그램이 0으로 가득 차고 일반화가 나빠집니다(**과적합**).
+* 또한 K-means 사전 구축과 하이퍼파라미터(``K``, ``L``, ``k``, ``C``) 선택은 반드시 **훈련/검증 분할** 안에서만 수행해야 하며, 테스트 이미지를 사전에 섞어 넣는 **데이터 누수(data leakage)**를 절대 저질러서는 안 됩니다.
+====
+
+다음 코드는 3개 캠퍼스 장면 클래스의 합성 특징 데이터에 대해 히스토그램 교차 기반 1-NN, 3-NN, 그리고 NumPy 서브그래디언트 기반 One-vs-Rest 선형 SVM의 분류 정확도와 혼동 행렬(confusion matrix)을 비교합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def make_scene_histograms(n_per_class=40, dim=24, seed=123):
+    """3개 캠퍼스 장면(복도, 강의실, 광장)의 L1 정규화 히스토그램 데이터를 생성합니다."""
+    rng = np.random.default_rng(seed)
+    # 각 클래스마다 서로 다른 디리클레(Dirichlet) 프로파일 부여
+    alphas = [
+        np.concatenate([np.full(8, 3.0), np.full(8, 0.5), np.full(8, 0.5)]),
+        np.concatenate([np.full(8, 0.5), np.full(8, 3.0), np.full(8, 0.5)]),
+        np.concatenate([np.full(8, 0.5), np.full(8, 0.5), np.full(8, 3.0)]),
+    ]
+    X_list, y_list = [], []
+    for c, alpha in enumerate(alphas):
+        samples = rng.dirichlet(alpha, size=n_per_class)  # shape: (n_per_class, dim)
+        X_list.append(samples)
+        y_list.append(np.full(n_per_class, c, dtype=int))
+    X = np.vstack(X_list)
+    y = np.concatenate(y_list)
+    perm = rng.permutation(len(y))
+    return X[perm], y[perm]
+
+
+def predict_knn_intersection(X_train, y_train, X_test, k=3):
+    """히스토그램 교차 유사도 기반 k-NN 분류기입니다."""
+    # 유사도 행렬: (N_test, N_train)
+    sim = np.minimum(X_test[:, None, :], X_train[None, :, :]).sum(axis=2)
+    nn_idx = np.argsort(-sim, axis=1)[:, :k]  # 유사도 내림차순 상위 k개
+    preds = []
+    for row in nn_idx:
+        vals, counts = np.unique(y_train[row], return_counts=True)
+        preds.append(vals[np.argmax(counts)])
+    return np.array(preds, dtype=int)
+
+
+def train_and_predict_ovr_svm(X_train, y_train, X_test, n_classes=3, lr=0.2, reg=1e-3, epochs=200):
+    """NumPy 서브그래디언트 하강법으로 One-vs-Rest 선형 SVM을 학습하고 예측합니다."""
+    n, d = X_train.shape
+    W = np.zeros((n_classes, d), dtype=np.float64)
+    b = np.zeros(n_classes, dtype=np.float64)
+
+    for c in range(n_classes):
+        y_bin = np.where(y_train == c, 1.0, -1.0)
+        w = np.zeros(d, dtype=np.float64)
+        bias = 0.0
+        for _ in range(epochs):
+            margins = y_bin * (X_train @ w + bias)
+            viol = margins < 1.0  # 힌지 손실이 활성화된 샘플
+            grad_w = reg * w - (X_train[viol].T @ y_bin[viol]) / n
+            grad_b = -np.sum(y_bin[viol]) / n
+            w -= lr * grad_w
+            bias -= lr * grad_b
+        W[c] = w
+        b[c] = bias
+
+    scores = X_test @ W.T + b[None, :]  # shape: (N_test, n_classes)
+    return np.argmax(scores, axis=1)
+
+
+def confusion_matrix(y_true, y_pred, n_classes=3):
+    cm = np.zeros((n_classes, n_classes), dtype=int)
+    for t, p in zip(y_true, y_pred):
+        cm[t, p] += 1
+    return cm
+
+
+if __name__ == "__main__":
+    X, y = make_scene_histograms(n_per_class=50, dim=24)
+    X_tr, y_tr = X[:105], y[:105]
+    X_te, y_te = X[105:], y[105:]
+
+    pred_1nn = predict_knn_intersection(X_tr, y_tr, X_te, k=1)
+    pred_3nn = predict_knn_intersection(X_tr, y_tr, X_te, k=3)
+    pred_svm = train_and_predict_ovr_svm(X_tr, y_tr, X_te)
+
+    print(f"테스트 샘플 수: {len(y_te)} (특징 차원: {X_te.shape[1]})")
+    print(f"1-NN (히스토그램 교차) 정확도: {np.mean(pred_1nn == y_te) * 100:.1f}%")
+    print(f"3-NN (히스토그램 교차) 정확도: {np.mean(pred_3nn == y_te) * 100:.1f}%")
+    print(f"Linear SVM (OvR)     정확도: {np.mean(pred_svm == y_te) * 100:.1f}%")
+    print("Linear SVM 혼동 행렬 (행=정답, 열=예측):")
+    print(confusion_matrix(y_te, pred_svm))
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+테스트 샘플 수: 45 (특징 차원: 24)
+1-NN (히스토그램 교차) 정확도: 100.0%
+3-NN (히스토그램 교차) 정확도: 100.0%
+Linear SVM (OvR)     정확도: 100.0%
+Linear SVM 혼동 행렬 (행=정답, 열=예측):
+[[17  0  0]
+ [ 0 14  0]
+ [ 0  0 14]]
+....
+
+세 장면 클래스의 특징 분포가 명확히 분리되는 조건에서 히스토그램 교차 k-NN과 선형 SVM 모두 100% 정확도와 완벽한 대각 혼동 행렬을 보여 줍니다. 실제 캠퍼스 사진처럼 클래스 간 겹침이 큰 경우에는 1-NN보다 3~7-NN이나 정규화된 선형 SVM(또는 히스토그램 교차 커널 SVM)이 훨씬 안정적인 일반화 성능을 보입니다.
+
+=== 요약 및 자가 점검
+
+* **Bag of Visual Words**: 픽셀별 필터 뱅크 응답을 K-means로 군집화해 시각 단어 사전을 만들고, 이미지를 시각 단어 히스토그램으로 요약합니다.
+* **공간 피라미드 매칭(SPM)**: 다중 해상도 격자(latexmath:[1\times 1, 2\times 2, 4\times 4])로 히스토그램을 쪼개고 깊은 레벨에 더 큰 가중치를 부여함으로써 공간 배치 정보를 복원합니다.
+* **분류기와 평가**: 히스토그램 교차나 카이제곱 거리 기반 k-NN, Naive Bayes, 최대 마진 선형 SVM으로 장면을 분류하고 혼동 행렬로 클래스별 오분류 패턴을 진단합니다.
+* **다음 장으로의 다리**: BoW는 사람이 설계한 필터 뱅크(hand-crafted features)에 의존합니다. 이어지는 <<ch-08-neural-nets>>와 <<ch-09-cnns>>에서는 필터 자체를 데이터로부터 끝단-대-끝단(end-to-end)으로 학습하는 신경망과 CNN으로 도약합니다.
+
+.Active Output & Ultralearning Check
+****
+* **문제 1 (손계산)**: 시각 단어 사전 크기가 latexmath:[K = 50]이고, 3-레벨 SPM(latexmath:[L = 2], 즉 레벨 0, 1, 2)을 사용합니다. 최종 특징 벡터의 차원은 몇 차원인가요? 만약 레벨 3(latexmath:[8 \times 8] 격자)까지 추가하면 차원은 몇 차원으로 늘어나나요?
+  **정답 및 힌트**: latexmath:[L=2]일 때 latexmath:[50 \times (1 + 4 + 16) = 1{,}050]차원입니다. 레벨 3을 추가하면 64칸이 더해져 latexmath:[50 \times (21 + 64) = 4{,}250]차원이 됩니다.
+* **문제 2 (개념 비교)**: 두 L1 정규화 히스토그램 latexmath:[\mathbf{p} = [0.6, 0.4, 0.0\]]과 latexmath:[\mathbf{q} = [0.2, 0.5, 0.3\]]의 히스토그램 교차 유사도는 얼마인가요? 유클리드 거리와 비교해 히스토그램 교차는 어떤 방향(최대화 vs 최소화)으로 최근접 이웃을 찾아야 할까요?
+  **정답 및 힌트**: latexmath:[\min(0.6,0.2) + \min(0.4,0.5) + \min(0.0,0.3) = 0.2 + 0.4 + 0.0 = 0.6]. 히스토그램 교차는 **유사도**이므로 값이 **가장 큰** 이웃을 선택해야 합니다(거리로 쓰려면 latexmath:[1 - \text{similarity}]로 변환).
+* **실습 연결**: 바로 이어지는 <<lab-pa4>>에서 합성 캠퍼스 장면 데이터셋을 대상으로 필터 뱅크 → K-means 사전 → 3-레벨 SPM → 히스토그램 교차 k-NN 전체 파이프라인을 직접 실행하고 검증합니다.
+****

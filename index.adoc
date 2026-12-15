@@ -1,0 +1,96 @@
+= 컴퓨터 비전 입문: CMU 16-385로 배우는 영상 처리, 3D 기하, 딥러닝, 물리 기반 비전
+BookOrchestra Authors
+:doctype: book
+:encoding: utf-8
+:lang: ko
+:toc: left
+:toclevels: 3
+:toc-title: 목차
+:partnums:
+:sectnums:
+:sectnumlevels: 3
+:sectanchors:
+:sectlinks:
+:source-highlighter: rouge
+:stem: latexmath
+:icons: font
+:imagesdir: images
+:xrefstyle: short
+:chapter-signifier: 제
+:appendix-caption: 부록
+:figure-caption: 그림
+:table-caption: 표
+:listing-caption: 코드
+:example-caption: 예제
+:caution-caption: 주의
+:important-caption: 중요
+:note-caption: 참고
+:tip-caption: 팁
+:warning-caption: 경고
+
+include::00-preface.adoc[]
+
+:sectnums!:
+include::00b-setup-and-python-warmup.adoc[]
+:sectnums:
+
+= 영상 처리와 특징 추출
+
+include::01-introduction-and-image-filtering.adoc[]
+
+include::02-pyramids-frequency-and-hough.adoc[]
+
+include::03-corners-and-feature-descriptors.adoc[]
+
+:sectnums!:
+include::L1-pa1-filtering-and-hough.adoc[]
+:sectnums:
+
+= 2D/3D 기하 비전과 입체 복원
+
+include::04-2d-transforms-and-homographies.adoc[]
+
+:sectnums!:
+include::L2-pa2-homographies-and-ar.adoc[]
+:sectnums:
+
+include::05-camera-models-and-two-view-geometry.adoc[]
+
+include::06-stereo-and-3d-reconstruction.adoc[]
+
+:sectnums!:
+include::L3-pa3-3d-reconstruction.adoc[]
+:sectnums:
+
+= 인식, 신경망, 그리고 딥러닝 비전
+
+include::07-image-classification-and-bow.adoc[]
+
+:sectnums!:
+include::L4-pa4-scene-recognition-bow.adoc[]
+:sectnums:
+
+include::08-neural-networks-and-backprop.adoc[]
+
+include::09-cnns-detection-and-segmentation.adoc[]
+
+:sectnums!:
+include::L5-pa5-neural-networks.adoc[]
+:sectnums:
+
+= 비디오 해석과 물리 기반 비전
+
+include::10-optical-flow-and-video-tracking.adoc[]
+
+:sectnums!:
+include::L6-pa6-video-tracking.adoc[]
+:sectnums:
+
+include::11-radiometry-and-reflectance.adoc[]
+
+include::12-photometric-stereo-and-shape.adoc[]
+
+:sectnums:
+include::A0-lecture-mapping-and-conventions.adoc[]
+
+include::A1-ultralearning-playbook.adoc[]

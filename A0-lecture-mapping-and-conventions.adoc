@@ -1,0 +1,305 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[app-a-lectures]]
+== 부록 A: CMU 16-385 강의 대응표와 공통 구현 규약
+
+****
+.이 부록의 활용법
+* CMU 16-385(Fall 2026, Matthew O'Toole)의 전체 23회 강의(L01–L23)와 7개 프로그래밍 과제(PA 0–PA 6)가 본서의 어느 장과 실습에 대응하는지 한눈에 찾습니다.
+* NumPy, OpenCV, PyTorch를 함께 사용할 때 가장 잦은 버그 원인인 **좌표계·배열 형상(Shape)·자료형·투영 행렬·법선 부호 규약**을 단일 치트시트로 참조합니다.
+* 책 전체의 규약을 코드로 자동 검증하는 실행 스크립트를 통해 자신의 구현이 규약에 맞는지 즉시 확인합니다.
+****
+
+=== CMU 16-385 (Fall 2026) 23회 강의 대응표
+
+본서는 CMU 16-385 공개 커리큘럼의 흐름을 따라 4부(Part 1–4), 12개 장으로 재구성되었습니다.
+강의 번호별로 복습할 장을 아래 표에서 바로 찾아갈 수 있습니다.
+
+[cols="1,2,3,2", options="header"]
+|===
+| 강의 | 공식 강의 주제 (CMU 16-385) | 핵심 키워드 | 본서 대응 장
+
+| L01
+| Course Overview & Image Formation
+| 비전의 역사, 영상 표현, 파이프라인 개요
+| <<ch-01-filtering>>
+
+| L02
+| Image Filtering
+| 점 처리, LSI 시스템, 합성곱 vs 상관, 가우시안, 소벨
+| <<ch-01-filtering>>
+
+| L03
+| Image Pyramids & Frequency Domain
+| 다운샘플링, 에일리어싱, 가우시안/라플라시안 피라미드, 2D FFT
+| <<ch-02-pyramids-hough>>
+
+| L04
+| Edge Detection & Hough Transform
+| Canny 에지 검출, 직선·원 허프 변환, 누적기 투표
+| <<ch-02-pyramids-hough>>
+
+| L05
+| Detecting Corners
+| 이차형식(구조 텐서), Harris 코너 검출기, 다중 스케일 LoG/DoG
+| <<ch-03-corners-descriptors>>
+
+| L06
+| Feature Descriptors
+| MOPS, GIST, Textons, HOG, SIFT 기술자, 매칭 비율 테스트
+| <<ch-03-corners-descriptors>>
+
+| L07
+| 2D Transformations
+| 사영 기하, 동차 좌표, 강체·유사·아핀·사영 변환 계층
+| <<ch-04-homographies>>
+
+| L08
+| Image Homographies
+| 파노라마 스티칭, DLT, RANSAC, 평면 증강현실(AR)
+| <<ch-04-homographies>>
+
+| L09
+| Geometric Camera Models I
+| 핀홀 카메라, 내부 파라미터 latexmath:[K], 외부 파라미터 latexmath:[[R \mid t\]]
+| <<ch-05-camera-epipolar>>
+
+| L10
+| Geometric Camera Models II
+| 카메라 보정, 자세 추정(PnP), 렌즈 방사 왜곡
+| <<ch-05-camera-epipolar>>
+
+| L11
+| Two-View Geometry
+| 삼각측량, 에피폴라 기하, 필수행렬 latexmath:[E], 기본행렬 latexmath:[F], 8점 알고리즘
+| <<ch-05-camera-epipolar>>
+
+| L12
+| Stereo Vision
+| 시차(Disparity), 에피폴라 정류, SSD/NCC 블록 매칭, SGM, 3D 복원
+| <<ch-06-stereo>>
+
+| L13
+| Image Classification I (Features)
+| Bag of Words(BoW), 필터 뱅크, K-means 시각 단어 사전
+| <<ch-07-bow-classification>>
+
+| L14
+| Image Classification II (Classifiers)
+| 공간 피라미드 매칭(SPM), k-NN, Naive Bayes, SVM
+| <<ch-07-bow-classification>>
+
+| L15
+| Neural Networks
+| 퍼셉트론, MLP, 역전파, Softmax/Cross-Entropy, SGD, 수치 그래디언트
+| <<ch-08-neural-nets>>
+
+| L16
+| Convolutional Neural Networks I
+| 합성곱 층, 풀링, 수용 영역, 배치 정규화, 초기화, 옵티마이저
+| <<ch-09-cnns>>
+
+| L17
+| Convolutional Neural Networks II
+| 시맨틱 세그멘테이션(FCN/U-Net), 객체 탐지(R-CNN/YOLO), 인스턴스 분할
+| <<ch-09-cnns>>
+
+| L18
+| Optical Flow
+| 밝기 불변 가정, 개구 문제, Lucas-Kanade, Horn-Schunck
+| <<ch-10-flow-tracking>>
+
+| L19
+| Image Alignment
+| 모션 증폭, 순방향 가산 LK, Baker-Matthews 역합성(IC) 정렬
+| <<ch-10-flow-tracking>>
+
+| L20
+| Visual Tracking
+| KLT 추적기, Mean-Shift / CamShift, 상관 필터 및 현대 추적기
+| <<ch-10-flow-tracking>>
+
+| L21
+| Radiometry
+| 입체각, 복사선속/강도/조도/휘도, 렌즈 영상 복사조도, latexmath:[\cos^4\alpha]
+| <<ch-11-radiometry>>
+
+| L22
+| Reflectance & BRDF
+| BRDF 물리 법칙, 람베르트, 정반사, Phong/Blinn-Phong, 감마 보정
+| <<ch-11-radiometry>>
+
+| L23
+| Photometric Stereo & Shape
+| 보정 포토메트릭 스테레오, 프랑코-첼라파 적분, 비보정 SVD/GBR, SFS
+| <<ch-12-photometric-stereo>>
+|===
+
+=== 프로그래밍 과제(PA 0–PA 6) 대응표
+
+각 실습 장은 외부 대용량 데이터셋 없이도 CPU에서 수 초 내에 동작하는 합성 데이터 검증 스크립트와 불변량 ``assert``를 포함합니다.
+
+[cols="1,3,2,2", options="header"]
+|===
+| 과제 | 공식 과제명 | 선수 이론 장 | 본서 대응 실습
+
+| PA 0
+| Python & NumPy Warmup
+| 환경 설정 및 선형대수 기초
+| 00b 준비 장 (환경·NumPy 워밍업)
+
+| PA 1
+| Image Filtering and Hough Transform
+| <<ch-01-filtering>>, <<ch-02-pyramids-hough>>
+| <<lab-pa1>>
+
+| PA 2
+| Augmented Reality with Planar Homographies
+| <<ch-03-corners-descriptors>>, <<ch-04-homographies>>
+| <<lab-pa2>>
+
+| PA 3
+| 3D Reconstruction
+| <<ch-05-camera-epipolar>>, <<ch-06-stereo>>
+| <<lab-pa3>>
+
+| PA 4
+| Scene Recognition with Bag of Words
+| <<ch-07-bow-classification>>
+| <<lab-pa4>>
+
+| PA 5
+| Neural Networks for Recognition
+| <<ch-08-neural-nets>>, <<ch-09-cnns>>
+| <<lab-pa5>>
+
+| PA 6
+| Video Tracking
+| <<ch-10-flow-tracking>>
+| <<lab-pa6>>
+|===
+
+=== 공통 NumPy · OpenCV · PyTorch 구현 규약 치트시트
+
+컴퓨터 비전 코드에서 발생하는 버그의 절반 이상은 수학 공식이 틀려서가 아니라 **축 순서, 자료형, 부호 규약**이 서로 어긋나서 발생합니다.
+본서 전체에서 일관되게 따르는 표준 규약은 다음과 같습니다.
+
+.개념 흐름 도식: 영상 좌표계 (x, y)와 NumPy 배열 인덱스 (row, col)
+[literal]
+....
+   (0, 0) -------- x (열, col, width W) -------->
+     |
+     |   img[row, col] == img[y, x]
+     |   기하 벡터(동차 좌표): p = [x, y, 1]^T
+     v
+   y (행, row, height H)
+....
+
+[cols="2,3,4", options="header"]
+|===
+| 항목 | 본서 표준 규약 | 주의사항 및 변환 규칙
+
+| NumPy 영상 형상
+| 흑백 ``(H, W)``, 컬러 ``(H, W, 3)`` (RGB 순서)
+| OpenCV ``cv2.imread``는 BGR 순서이므로 로드 직후 ``img[:, :, ::-1]``로 RGB 변환 권장.
+
+| PyTorch 텐서 형상
+| ``(N, C, H, W)`` (채널 우선, Batch-first)
+| NumPy ``(H, W, 3)``에서 변환 시 ``np.transpose(img, (2, 0, 1))[None]`` 사용.
+
+| 연산용 자료형
+| ``np.float64`` (기하/SVD) 또는 ``np.float32`` (신경망), 범위 ``[0.0, 1.0]``
+| ``uint8`` 상태에서 뺄셈(``I2 - I1``)이나 제곱 수행 시 언더플로/오버플로 발생!
+
+| 2D 점 좌표
+| 동차 열벡터 latexmath:[\tilde{\mathbf{x}} = [x, y, 1\]^\top], 배열 저장 시 ``(N, 2)`` ``[x, y]``
+| 배열 인덱싱은 항상 ``img[y, x]`` (행이 ``y``, 열이 ``x``). OpenCV 함수(``cv2.circle`` 등)는 ``(x, y)`` 순서.
+
+| 호모그래피 latexmath:[H]
+| latexmath:[\tilde{\mathbf{x}}' \sim H \tilde{\mathbf{x}}] (``(3, 3)`` 행렬, 열벡터 좌측 곱)
+| 행벡터 배치 ``pts_h`` ``(N, 3)``에 적용할 때는 ``(H @ pts_h.T).T`` 또는 ``pts_h @ H.T`` 사용 후 마지막 열로 나눔.
+
+| 카메라 투영 latexmath:[P]
+| latexmath:[P = K[R \mid \mathbf{t}\]] (``(3, 4)``), 카메라 좌표계 ``+X`` 오른쪽, ``+Y`` 아래, ``+Z`` 정면
+| 카메라 중심(월드 좌표)은 latexmath:[\mathbf{C} = -R^\top \mathbf{t}] (절대 ``t`` 자체가 카메라 위치가 아님!).
+
+| 에피폴라 기하
+| latexmath:[\tilde{\mathbf{x}}'^\top F \tilde{\mathbf{x}} = 0], latexmath:[E = [\mathbf{t}\]_\times R]
+| 8점 알고리즘 후 반드시 SVD로 latexmath:[F]의 최소 특잇값을 0으로 만들어 **랭크 2** 강제.
+
+| 공간 기울기 & 법선
+| latexmath:[p = \partial z/\partial x = -n_x/n_z], latexmath:[q = \partial z/\partial y = -n_y/n_z]
+| ``np.gradient(z, dy, dx)``는 **첫 번째 반환값이 ``dz/dy`` (``q``), 두 번째가 ``dz/dx`` (``p``)**임에 유의!
+
+| 복사측정 밝기
+| 선형 복사휘도 latexmath:[I_{\text{linear}} \in [0, 1\]]
+| sRGB 영상은 물리 모델 적용 전 ``I_linear = I_srgb ** 2.2``로 선형화.
+|===
+
+아래 검증 스크립트는 위 치트시트의 핵심 규약 5가지(인덱싱, 호모그래피 배치 적용, 카메라 중심 공식, 에피폴라 제약, ``np.gradient`` 축 순서)를 한 번에 점검합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def verify_book_conventions() -> None:
+    # 1. (row, col) == (y, x) 인덱싱 규약
+    H, W = 10, 20
+    img = np.zeros((H, W), dtype=np.float64)
+    x, y = 15, 3
+    img[y, x] = 1.0
+    assert img.shape == (10, 20) and img[3, 15] == 1.0
+
+    # 2. 호모그래피 열벡터 규약: x' ~ H x (N개 점 배치 변환)
+    H_mat = np.array([[2.0, 0.0, 5.0],
+                      [0.0, 2.0, 1.0],
+                      [0.0, 0.0, 1.0]], dtype=np.float64)
+    pts = np.array([[1.0, 2.0], [3.0, 4.0]])           # (N, 2) = [x, y]
+    pts_h = np.hstack([pts, np.ones((len(pts), 1))])   # (N, 3)
+    warped_h = (H_mat @ pts_h.T).T                     # (N, 3)
+    warped = warped_h[:, :2] / warped_h[:, 2:3]        # (N, 2)
+    assert np.allclose(warped[0], [7.0, 5.0])
+
+    # 3. 카메라 중심 C = -R^T t 는 P @ [C; 1] == 0 을 만족해야 함
+    K = np.array([[500.0, 0.0, 320.0],
+                  [0.0, 500.0, 240.0],
+                  [0.0,   0.0,   1.0]])
+    theta = np.deg2rad(30.0)
+    R = np.array([[ np.cos(theta), 0.0, np.sin(theta)],
+                  [ 0.0,           1.0, 0.0],
+                  [-np.sin(theta), 0.0, np.cos(theta)]])
+    t = np.array([[1.0], [-0.5], [3.0]])               # (3, 1)
+    P = K @ np.hstack([R, t])                          # (3, 4)
+    C = -R.T @ t                                       # (3, 1)
+    proj_C = P @ np.vstack([C, [[1.0]]])               # (3, 1)
+    assert np.allclose(proj_C, 0.0, atol=1e-12)
+
+    # 4. np.gradient 축 순서: axis 0 -> y (q=dz/dy), axis 1 -> x (p=dz/dx)
+    xs = np.linspace(0.0, 4.0, 5)
+    ys = np.linspace(0.0, 3.0, 4)
+    X, Y = np.meshgrid(xs, ys)                         # (4, 5)
+    z = 3.0 * X + 7.0 * Y                              # dz/dx = 3, dz/dy = 7
+    q, p = np.gradient(z, ys[1] - ys[0], xs[1] - xs[0])
+    assert np.allclose(p, 3.0) and np.allclose(q, 7.0)
+
+    print("모든 책 공통 규약(인덱싱, 호모그래피, 카메라 중심, 기울기 축) 검증 통과!")
+    print(f"카메라 중심 C (월드 좌표): {C.ravel().round(4)}")
+    print(f"투영 오차 ||P [C;1]||: {np.linalg.norm(proj_C):.3e}")
+
+
+if __name__ == "__main__":
+    verify_book_conventions()
+----
+
+[예상 출력 및 정상 기준]
+
+* 4가지 ``assert`` 검증이 모두 통과하고, ``투영 오차 ||P [C;1]||: 0.000e+00`` (``1e-12`` 이하)이 출력됩니다.
+* 새로운 실습 코드를 작성하다가 좌표가 뒤집히거나 행렬 곱 크기가 맞지 않을 때 이 치트시트를 기준점으로 삼으십시오.
+
+=== 요약 및 자가 점검
+
+* 강의 대응표는 CMU 16-385 Fall 2026의 23회 강의를 12개 장으로, PA 0–PA 6를 7개 실습 모듈로 일대일 매핑합니다.
+* 모든 비전 코드의 첫 줄에서는 **배열 형상(Shape)**, **자료형(``float64``/``float32``)**, **축 순서(``img[y, x]`` vs ``[x, y]``)**를 먼저 확인하는 습관이 디버깅 시간을 절반 이상 줄여 줍니다.

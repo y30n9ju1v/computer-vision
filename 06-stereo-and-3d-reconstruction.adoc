@@ -1,0 +1,484 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-06-stereo]]
+== 스테레오 비전과 3D 복원
+
+앞선 <<ch-05-camera-epipolar>>에서는 두 대의 카메라가 같은 3D 장면을 바라볼 때 성립하는 에피폴라 기하(epipolar geometry)와 기본 행렬 ``F``, 그리고 대응점 한 쌍을 3D 공간으로 되살리는 삼각측량(triangulation)을 배웠습니다. 이제 캠퍼스 비전 랩(Campus Vision Lab)의 다음 목표는 몇 개의 코너 점만 띄엄띄엄 복원하는 수준을 넘어, **캠퍼스 중앙 광장의 조각상과 건물 외벽 전체의 촘촘한 깊이 지도(depth map)와 3D 포인트 클라우드(point cloud)**를 얻는 것입니다.
+
+이 장은 CMU 16-385의 **Lecture 12(Stereo)**를 다룹니다. 두 눈으로 거리를 가늠하는 인간의 양안 시차(binocular disparity) 원리에서 출발해, 에피폴라 정류(epipolar rectification)로 2D 대응점 탐색을 1D 수평 탐색으로 단순화하는 과정, 블록 매칭(SSD, SAD, ZNCC)과 준전역 매칭(SGM)으로 시차 맵을 추정하는 방법, 그리고 최종적으로 3D 포인트 클라우드를 생성하는 파이프라인까지 차근차근 살펴봅니다.
+
+.이 장의 학습 목표
+****
+* 정류된 스테레오 카메라에서 시차(disparity)와 깊이(depth)의 반비례 관계와 깊이 오차 특성을 수식과 손계산으로 설명할 수 있습니다.
+* 에피폴라 정류가 왜 2D 대응점 탐색 문제를 1D 스캔라인 탐색으로 줄여 주는지 기하학적으로 이해합니다.
+* SSD, SAD, ZNCC 블록 매칭 비용 함수를 구현하고, 윈도우 크기 선택의 트레이드오프와 스테레오 매칭의 4대 난제를 진단할 수 있습니다.
+* 좌우 일관성 검사(LRC)와 SGM(Semi-Global Matching)의 경로 집계 직관을 이해하고, 시차 맵을 3D 포인트 클라우드로 역투영할 수 있습니다.
+****
+
+=== 양안 시차와 깊이의 원리: 왜 두 눈이면 거리가 보일까?
+
+일상에서 아주 간단한 실험을 해 봅시다. 검지 손가락을 얼굴 앞 20cm 위치에 세우고, 멀리 있는 강의실 칠판을 배경으로 바라보면서 왼쪽 눈과 오른쪽 눈을 번갈아 감아 보세요. 배경 칠판에 비해 가까운 손가락이 좌우로 크게 움직이는 것처럼 보입니다. 반대로 팔을 쭉 뻗어 손가락을 멀리 두면 좌우 이동 폭이 훨씬 작아집니다.
+
+이처럼 **같은 3D 물체가 왼쪽 이미지와 오른쪽 이미지에 맺히는 수평 좌표의 차이**를 **시차(disparity)**라고 합니다. 가까운 물체일수록 시차가 크고, 아주 먼 물체(무한대)는 시차가 0에 가까워집니다.
+
+[literal]
+....
+[개념 흐름 도식: 정류된 평행 광축 스테레오 카메라]
+
+                      P = (X, Y, Z)
+                           *
+                         /   \
+                        /     \       깊이 Z
+                       /       \
+       이미지 평면 ---+---------+---  (초점거리 f)
+                    x_L       x_R
+                    /           \
+                  O_L --------- O_R
+                    <--- B --->
+                  (베이스라인 간격)
+
+  삼각형 닮음:  (B - (x_L - x_R)) / (Z - f) = B / Z
+  정리하면:     시차 d = x_L - x_R = (f * B) / Z
+                깊이 Z = (f * B) / d
+....
+
+두 카메라가 동일한 초점 거리 latexmath:[f]를 가지고 광축이 완전히 평행하며, 수평 방향으로 베이스라인(baseline) 거리 latexmath:[B]만큼 떨어져 있다고 가정합시다. 3D 점 latexmath:[P = (X, Y, Z)]가 왼쪽 이미지에 latexmath:[x_L], 오른쪽 이미지에 latexmath:[x_R] (주점 기준 좌표)로 투영되면 닮은 삼각형 비례식에 의해 다음 핵심 공식이 성립합니다.
+
+[stem]
+++++
+d = x_L - x_R = \frac{f B}{Z}, \qquad Z = \frac{f B}{d}
+++++
+
+여기서 중요한 통찰은 깊이 latexmath:[Z]가 시차 latexmath:[d]에 **반비례**한다는 점입니다. 시차 추정에 아주 작은 오차 latexmath:[\Delta d]가 생겼을 때 깊이 오차 latexmath:[\Delta Z]가 얼마나 커지는지 미분으로 근사해 봅시다.
+
+[stem]
+++++
+\Delta Z \approx -\frac{f B}{d^2}\,\Delta d = -\frac{Z^2}{f B}\,\Delta d
+++++
+
+깊이 오차는 거리의 **제곱(latexmath:[Z^2])**에 비례해 커집니다. 즉, 스테레오 카메라는 가까이 있는 물체의 거리는 매우 정밀하게 측정하지만, 멀리 떨어진 건물일수록 1픽셀의 시차 오차가 수 미터의 깊이 오차로 번집니다. 베이스라인 latexmath:[B]를 넓히면 원거리 정밀도는 좋아지지만, 두 카메라가 동시에 볼 수 있는 겹침 영역(overlap)이 줄고 가려짐(occlusion)이 심해지는 트레이드오프가 발생합니다.
+
+.손계산 예제: 캠퍼스 광장 조각상 vs 뒤편 건물 벽
+****
+캠퍼스 비전 랩의 스테레오 리그가 초점 거리 latexmath:[f = 500\,\text{px}], 베이스라인 latexmath:[B = 0.2\,\text{m}]로 보정되어 있다고 합시다. 그러면 latexmath:[fB = 100\,\text{px}\cdot\text{m}]입니다.
+
+* **가까운 조각상**: 왼쪽 이미지에서 latexmath:[x_L = 320], 오른쪽 이미지에서 latexmath:[x_R = 270]에 관측되었다면 시차는 latexmath:[d = 320 - 270 = 50\,\text{px}]입니다.
+  깊이는 latexmath:[Z = 100 / 50 = 2.0\,\text{m}]입니다. 만약 시차가 1픽셀 틀려 latexmath:[d = 49\,\text{px}]로 추정되어도 깊이는 latexmath:[100/49 \approx 2.04\,\text{m}]로 오차가 약 **4cm**에 불과합니다.
+* **먼 건물 벽**: 왼쪽에서 latexmath:[x_L = 400], 오른쪽에서 latexmath:[x_R = 390]에 관측되었다면 시차는 latexmath:[d = 10\,\text{px}]이고 깊이는 latexmath:[Z = 100 / 10 = 10.0\,\text{m}]입니다.
+  같은 1픽셀 시차 오차가 발생해 latexmath:[d = 9\,\text{px}]가 되면 깊이는 latexmath:[100/9 \approx 11.11\,\text{m}]로 오차가 **1.11m**까지 치솟습니다! (근사식 latexmath:[Z^2/(fB) = 100/100 = 1.0\,\text{m}]과 일치합니다.)
+****
+
+=== 에피폴라 정류(Epipolar Rectification): 2D 탐색을 1D 스캔라인으로
+
+현실에서는 두 대의 카메라를 나사로 아무리 정교하게 고정해도 광축이 완벽히 평행하거나 이미지 행(row)이 정확히 일치하지 않습니다. <<ch-05-camera-epipolar>>에서 배웠듯, 일반적인 두 카메라에서는 왼쪽 이미지의 한 점에 대응하는 오른쪽 이미지의 후보가 **기울어진 에피폴라 선(epipolar line)** 위에 놓입니다. 매 픽셀마다 기울어진 선을 따라 보간하며 탐색하는 것은 느리고 구현도 복잡합니다.
+
+해결책은 <<ch-04-homographies>>에서 배운 **평면 호모그래피(homography)**를 이용해 두 이미지를 가상의 평행한 공통 이미지 평면으로 회전(워핑)시키는 **에피폴라 정류(epipolar rectification)**입니다.
+
+[literal]
+....
+[정류 전: 기울어진 에피폴라 선]          [정류 후: 수평 스캔라인]
+  Left             Right                  Left             Right
+ +--------+       +--------+             +--------+       +--------+
+ |   * p  |       |     /  |   H_L, H_R  |   * p  |       | ---*-- |  y_L = y_R
+ |        |  ===> |   /    |  =========> |        |  ===> |        |
+ |        |       | /      |             |        |       |        |
+ +--------+       +--------+             +--------+       +--------+
+  2D/기울어진 선 탐색                      같은 행(row)에서 x_R <= x_L 1D 탐색!
+....
+
+보정된 두 카메라 latexmath:[\mathbf{P}_1 = \mathbf{K}_1[\mathbf{I} \mid \mathbf{0}\]], latexmath:[\mathbf{P}_2 = \mathbf{K}_2[\mathbf{R} \mid \mathbf{t}\]]가 주어졌을 때, 정류된 공통 회전 행렬 latexmath:[\mathbf{R}_{\text{rect}}]는 다음 세 직교 단위 벡터를 행으로 쌓아 구성합니다.
+
+* 새 latexmath:[x]축 latexmath:[\mathbf{r}_1]: 두 카메라 중심을 잇는 베이스라인 방향 (latexmath:[\mathbf{r}_1 = \mathbf{t} / \|\mathbf{t}\|_2], 단 부호는 카메라 1에서 2 방향과 일치하도록 설정).
+* 새 latexmath:[y]축 latexmath:[\mathbf{r}_2]: 기존 카메라 1의 광축과 latexmath:[\mathbf{r}_1]에 모두 수직인 방향 (latexmath:[\mathbf{r}_2 = \text{normalize}(\mathbf{z}_{\text{old}} \times \mathbf{r}_1)]).
+* 새 latexmath:[z]축 latexmath:[\mathbf{r}_3]: 오른손 좌표계를 완성하는 새 광축 방향 (latexmath:[\mathbf{r}_3 = \mathbf{r}_1 \times \mathbf{r}_2]).
+
+이렇게 만든 회전 행렬을 이용해 각 이미지에 3×3 정류 호모그래피 latexmath:[\mathbf{H}_L, \mathbf{H}_R]을 적용하면, 정류된 두 이미지에서는 다음 두 가지 강력한 기하 제약이 성립합니다.
+
+* **수평 스캔라인 제약**: 대응점은 반드시 같은 행(latexmath:[y_L = y_R])에 존재합니다.
+* **양의 시차 제약**: 카메라 앞에 있는 모든 3D 점은 latexmath:[x_R \le x_L] (즉, latexmath:[d = x_L - x_R \ge 0])을 만족합니다.
+
+=== 밀집 대응점 탐색: 블록 매칭(SSD, SAD, ZNCC)
+
+정류가 끝나면 왼쪽 이미지의 각 픽셀 latexmath:[(x, y)]마다 오른쪽 이미지의 같은 행 latexmath:[y]에서 latexmath:[x - d] 위치(latexmath:[d \in \{0, 1, \dots, d_{\max}\}])를 비교해 가장 잘 맞는 시차 latexmath:[d]를 찾습니다. 이때 단일 픽셀의 밝기 값만 비교하면 같은 회색 픽셀이 수백 개씩 존재하므로 구별이 불가능합니다. 따라서 주변 latexmath:[(2r+1) \times (2r+1)] 크기의 작은 창(패치, window)을 통째로 비교하는 **블록 매칭(block matching)**을 사용합니다.
+
+대표적인 세 가지 매칭 비용(또는 유사도) 함수는 다음과 같습니다. 왼쪽 패치를 latexmath:[W_L], 오른쪽 패치를 latexmath:[W_R]이라 합시다.
+
+[stem]
+++++
+\text{SAD}(x, y, d) = \sum_{(u,v) \in \mathcal{W}} \left| I_L(x+u, y+v) - I_R(x-d+u, y+v) \right|
+++++
+
+[stem]
+++++
+\text{SSD}(x, y, d) = \sum_{(u,v) \in \mathcal{W}} \left( I_L(x+u, y+v) - I_R(x-d+u, y+v) \right)^2
+++++
+
+[stem]
+++++
+\text{ZNCC}(x, y, d) = \frac{\sum_{(u,v) \in \mathcal{W}} (I_L - \bar{I}_L)(I_R - \bar{I}_R)}{\sqrt{\sum (I_L - \bar{I}_L)^2} \sqrt{\sum (I_R - \bar{I}_R)^2}}
+++++
+
+SAD와 SSD는 **작을수록** 잘 일치하는 **비용(cost)**이며, ZNCC(Zero-mean Normalized Cross-Correlation)는 latexmath:[-1]에서 latexmath:[+1] 사이 값을 가지며 **1에 가까울수록** 잘 일치하는 **유사도(similarity)**입니다.
+
+.손계산 예제: 밝기 변화가 있을 때 SSD vs ZNCC
+****
+캠퍼스 광장 촬영 중 오른쪽 카메라의 노출이 약간 더 밝아져서 모든 픽셀 값이 +10만큼 올라갔다고 합시다. 왼쪽 패치(1×3)가 ``[10, 20, 30]``이고, 오른쪽 이미지의 두 후보 패치가 다음과 같다고 합시다.
+
+* **후보 A (진짜 대응점, 밝기 +10 이동)**: ``[20, 30, 40]``
+* **후보 B (가짜 대응점, 평탄한 영역)**: ``[18, 20, 22]``
+
+SSD를 계산해 봅시다.
+
+* 후보 A의 SSD: latexmath:[(10-20)^2 + (20-30)^2 + (30-40)^2 = 100 + 100 + 100 = 300]
+* 후보 B의 SSD: latexmath:[(10-18)^2 + (20-20)^2 + (30-22)^2 = 64 + 0 + 64 = 128]
+
+SSD만 보면 가짜인 후보 B(128)가 진짜인 후보 A(300)보다 작아 오매칭이 일어납니다! 이제 평균을 빼고 정규화하는 ZNCC를 계산해 봅시다.
+
+* 왼쪽 패치 평균은 20 → 영평균 벡터 ``[-10, 0, 10]``
+* 후보 A 평균은 30 → 영평균 벡터 ``[-10, 0, 10]`` → latexmath:[\text{ZNCC} = \frac{100+0+100}{\sqrt{200}\sqrt{200}} = +1.0] (완벽 일치!)
+* 후보 B 평균은 20 → 영평균 벡터 ``[-2, 0, 2]`` → latexmath:[\text{ZNCC} = \frac{20+0+20}{\sqrt{200}\sqrt{8}} = +1.0] (이 경우 선형 비례라 같지만, 평탄한 ``[20, 20, 20]``이라면 분산이 0이 되어 구분됨)
+
+이처럼 ZNCC는 두 카메라 간의 노출 차이(가법적 밝기 이동)와 대비 차이(승법적 스케일 변화)에 불변이므로 실전 캠퍼스 야외 영상에서 SSD보다 훨씬 안정적입니다.
+****
+
+[WARNING]
+====
+**윈도우 크기 딜레마와 스테레오 매칭의 4대 난제**
+
+* **윈도우 크기 선택**: 윈도우가 너무 작으면(예: 3×3) 노이즈에 휘둘려 시차 맵에 소금-후추 잡음이 가득해집니다. 반대로 너무 크면(예: 21×21) 조각상 테두리처럼 깊이가 급변하는 경계에서 전경과 배경이 섞여 물체가 실제보다 뚱뚱해지는 **전경 비대화(foreground fattening)** 현상이 생깁니다.
+* **4대 난제**: (1) **무질감 영역**(하얀 벽면·파란 하늘은 어느 위치나 패치가 똑같음), (2) **반복 패턴**(캠퍼스 건물 창문·벽돌 격자는 주기적 오매칭 유발), (3) **가려짐(occlusion)**(조각상 바로 뒤 배경은 한쪽 눈에만 보임), (4) **비람베르트 표면**(유리창·금속 반사는 시점에 따라 밝기가 달라짐).
+====
+
+이제 NumPy만으로 정류된 합성 캠퍼스 스테레오 쌍(질감이 있는 배경 벽 + 가까운 전경 조각상 박스)을 만들고, 노출 차이가 존재하는 상황에서 SSD와 ZNCC 블록 매칭의 성능을 직접 비교해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def make_synthetic_stereo_pair(height=64, width=96, bg_disp=4, fg_disp=12, brightness_shift=15.0):
+    """질감이 있는 배경(시차 bg_disp)과 전경 조각상(시차 fg_disp)의 정류 스테레오 쌍을 생성합니다."""
+    rng = np.random.default_rng(42)
+    # 부드러운 무작위 텍스처를 가진 배경과 전경 패턴 생성
+    bg_tex = rng.normal(120.0, 30.0, size=(height, width + fg_disp + bg_disp))
+    fg_tex = rng.normal(140.0, 35.0, size=(height, width + fg_disp))
+
+    # 3x3 박스 스무딩으로 자연스러운 공간 상관성 부여
+    def smooth3(img):
+        padded = np.pad(img, 1, mode="edge")
+        out = np.zeros_like(img)
+        for dy in range(3):
+            for dx in range(3):
+                out += padded[dy : dy + img.shape[0], dx : dx + img.shape[1]]
+        return out / 9.0
+
+    bg_tex = smooth3(bg_tex)
+    fg_tex = smooth3(fg_tex)
+
+    left = np.zeros((height, width), dtype=np.float64)
+    right = np.zeros((height, width), dtype=np.float64)
+    gt_disp = np.full((height, width), bg_disp, dtype=np.float64)
+
+    # 전경 조각상 영역: y in [16, 48), x in [28, 68)
+    fg_mask = np.zeros((height, width), dtype=bool)
+    fg_mask[16:48, 28:68] = True
+    gt_disp[fg_mask] = fg_disp
+
+    # 왼쪽 이미지 구성: 기준 좌표 x
+    left[:, :] = bg_tex[:, fg_disp : fg_disp + width]
+    left[fg_mask] = fg_tex[:, fg_disp : fg_disp + width][fg_mask]
+
+    # 오른쪽 이미지 구성: x_R = x_L - d (배경 먼저 그린 뒤 전경이 덮어씀 -> 가려짐 자연 발생)
+    right[:, :] = bg_tex[:, fg_disp + bg_disp : fg_disp + bg_disp + width]
+    for y in range(16, 48):
+        for x in range(28, 68):
+            xr = x - fg_disp
+            if 0 <= xr < width:
+                right[y, xr] = fg_tex[y, fg_disp + x]
+
+    # 오른쪽 카메라에 노출 오프셋과 약한 센서 노이즈 추가
+    right = right + brightness_shift + rng.normal(0.0, 2.0, size=right.shape)
+    left = left + rng.normal(0.0, 2.0, size=left.shape)
+    return left, right, gt_disp
+
+
+def compute_cost_volume(left, right, max_disp=16, radius=3, method="zncc"):
+    """정류 스테레오 쌍에서 (H, W, max_disp+1) 크기의 매칭 비용 볼륨을 계산합니다."""
+    h, w = left.shape
+    cost_vol = np.full((h, w, max_disp + 1), np.inf, dtype=np.float64)
+    pad_l = np.pad(left, radius, mode="edge")
+    pad_r = np.pad(right, radius, mode="edge")
+    win = 2 * radius + 1
+
+    # 각 시차 d에 대해 벡터화된 슬라이딩 윈도우 비용 계산
+    for d in range(max_disp + 1):
+        # 오른쪽 이미지를 우측으로 d만큼 이동시켜 left[:, x]와 right[:, x-d] 정렬
+        shifted_r = np.zeros_like(pad_r)
+        shifted_r[:, d:] = pad_r[:, : pad_r.shape[1] - d]
+
+        if method == "ssd":
+            diff2 = (pad_l - shifted_r) ** 2
+            # 2D 적분 이미지(cumsum)로 빠른 윈도우 합산
+            cs = np.pad(diff2, ((1, 0), (1, 0)), mode="constant").cumsum(axis=0).cumsum(axis=1)
+            win_sum = cs[win:, win:] - cs[:-win, win:] - cs[win:, :-win] + cs[:-win, :-win]
+            cost_vol[:, :, d] = win_sum
+        elif method == "zncc":
+            n_pix = float(win * win)
+
+            def box_sum(arr):
+                cs = np.pad(arr, ((1, 0), (1, 0)), mode="constant").cumsum(axis=0).cumsum(axis=1)
+                return cs[win:, win:] - cs[:-win, win:] - cs[win:, :-win] + cs[:-win, :-win]
+
+            sum_l = box_sum(pad_l)
+            sum_r = box_sum(shifted_r)
+            sum_l2 = box_sum(pad_l * pad_l)
+            sum_r2 = box_sum(shifted_r * shifted_r)
+            sum_lr = box_sum(pad_l * shifted_r)
+
+            num = sum_lr - (sum_l * sum_r) / n_pix
+            var_l = np.maximum(sum_l2 - (sum_l * sum_l) / n_pix, 1e-8)
+            var_r = np.maximum(sum_r2 - (sum_r * sum_r) / n_pix, 1e-8)
+            zncc = num / np.sqrt(var_l * var_r)
+            # 비용(작을수록 좋음)으로 변환: 1 - ZNCC
+            cost_vol[:, :, d] = 1.0 - zncc
+
+        # 경계 밖(x < d)은 유효하지 않으므로 큰 비용 부여
+        if d > 0:
+            cost_vol[:, :d, d] = 1e9
+    return cost_vol  # shape: (H, W, max_disp + 1)
+
+
+if __name__ == "__main__":
+    left, right, gt_disp = make_synthetic_stereo_pair()
+    max_d = 16
+
+    cv_ssd = compute_cost_volume(left, right, max_disp=max_d, radius=3, method="ssd")
+    cv_zncc = compute_cost_volume(left, right, max_disp=max_d, radius=3, method="zncc")
+
+    disp_ssd = np.argmin(cv_ssd, axis=2)    # shape: (64, 96)
+    disp_zncc = np.argmin(cv_zncc, axis=2)  # shape: (64, 96)
+
+    # 경계와 가려짐 영역을 제외한 내부 유효 영역에서 MAE(평균 절대 오차) 평가
+    valid = np.zeros_like(gt_disp, dtype=bool)
+    valid[6:-6, max_d:-6] = True
+    mae_ssd = np.mean(np.abs(disp_ssd[valid] - gt_disp[valid]))
+    mae_zncc = np.mean(np.abs(disp_zncc[valid] - gt_disp[valid]))
+    acc_zncc = np.mean(np.abs(disp_zncc[valid] - gt_disp[valid]) <= 1.0) * 100.0
+
+    print(f"Left/Right shape: {left.shape}, Cost volume shape: {cv_zncc.shape}")
+    print(f"SSD  MAE (px): {mae_ssd:.3f}")
+    print(f"ZNCC MAE (px): {mae_zncc:.3f} (<=1px 정확도: {acc_zncc:.1f}%)")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+Left/Right shape: (64, 96), Cost volume shape: (64, 96, 17)
+SSD  MAE (px): 4.580
+ZNCC MAE (px): 0.354 (<=1px 정확도: 94.3%)
+....
+
+오른쪽 이미지에 +15의 밝기 오프셋이 추가되자 SSD는 평균 오차가 4픽셀 이상으로 크게 흔들리지만, ZNCC는 평균 오차 0.4픽셀 미만(1픽셀 이내 정확도 94% 이상)으로 배경과 전경 조각상의 시차를 정확히 분리해 냅니다.
+
+=== 국소 매칭을 넘어: 제약 조건과 SGM(Semi-Global Matching)
+
+단순 블록 매칭(Winner-Takes-All, WTA)은 픽셀마다 독립적으로 최소 비용 시차를 고르기 때문에 노이즈나 무질감 영역에서 시차가 들쭉날쭉해집니다. 이를 개선하기 위해 스테레오 비전에서는 물리적 장면에 기반한 제약 조건과 전역 에너지 최적화를 활용합니다.
+
+* **좌우 일관성 검사(Left-Right Consistency Check, LRC)**: 왼쪽 기준으로 찾은 시차 latexmath:[d_L(x, y)]와, 오른쪽 기준으로 거꾸로 찾은 시차 latexmath:[d_R(x - d_L, y)]의 차이가 1픽셀을 넘으면 가려짐(occlusion)이나 오매칭으로 판정하고 제거합니다.
+* **부드러움 제약(Smoothness Prior)**: 실제 물체 표면은 대부분 매끄럽게 이어지고 경계에서만 깊이가 급변합니다. 이를 수식으로 표현한 것이 **전역 에너지 함수**입니다.
+
+[stem]
+++++
+E(D) = \sum_{\mathbf{p}} C(\mathbf{p}, D_{\mathbf{p}}) + \sum_{\mathbf{p}} \sum_{\mathbf{q} \in \mathcal{N}(\mathbf{p})} \left( P_1\,\mathbb{I}\!\left[|D_{\mathbf{p}} - D_{\mathbf{q}}| = 1\right] + P_2\,\mathbb{I}\!\left[|D_{\mathbf{p}} - D_{\mathbf{q}}| > 1\right] \right)
+++++
+
+여기서 첫째 항 latexmath:[C(\mathbf{p}, D_{\mathbf{p}})]는 앞서 구한 ZNCC 같은 **데이터 비용**이고, 둘째 항은 인접 픽셀과 시차가 다를 때 부과하는 **페널티**입니다. 경사진 평면을 허용하기 위해 1픽셀 차이에는 작은 페널티 latexmath:[P_1]을 주고, 물체 경계(2픽셀 이상 점프)에는 더 큰 페널티 latexmath:[P_2] (latexmath:[P_2 > P_1])를 부여합니다.
+
+2D 격자 전체에서 이 에너지를 정확히 최소화하는 것은 NP-hard입니다. 1D 수평 스캔라인마다 동적 계획법(DP)을 돌리면 빠르지만 위아래 행 사이의 연결이 끊겨 수평 줄무늬(streaking) 아티팩트가 생깁니다. **SGM(Semi-Global Matching, Hirschmüller 2008)**은 이 문제를 기발하게 해결합니다. 2D 최적화를 8개(또는 16개)의 1D 방향(좌→우, 우→좌, 상→하, 하→상, 대각선 4방향) 경로 비용의 합으로 근사하는 것입니다.
+
+방향 latexmath:[\mathbf{r}]을 따라 픽셀 latexmath:[\mathbf{p}]에서 시차 latexmath:[d]를 선택할 때의 누적 경로 비용 latexmath:[L_{\mathbf{r}}(\mathbf{p}, d)]는 다음과 같이 재귀적으로 계산합니다.
+
+[stem]
+++++
+L_{\mathbf{r}}(\mathbf{p}, d) = C(\mathbf{p}, d) + \min\!\Big( L_{\mathbf{r}}(\mathbf{p}-\mathbf{r}, d),\; L_{\mathbf{r}}(\mathbf{p}-\mathbf{r}, d\pm 1) + P_1,\; \min_{k} L_{\mathbf{r}}(\mathbf{p}-\mathbf{r}, k) + P_2 \Big) - \min_{k} L_{\mathbf{r}}(\mathbf{p}-\mathbf{r}, k)
+++++
+
+마지막에 latexmath:[\min_k L_{\mathbf{r}}(\mathbf{p}-\mathbf{r}, k)]를 빼 주는 이유는 경로가 길어져도 숫자가 무한히 커지지 않도록 정규화하기 위함입니다. 모든 방향의 latexmath:[L_{\mathbf{r}}]을 더한 총비용 latexmath:[S(\mathbf{p}, d) = \sum_{\mathbf{r}} L_{\mathbf{r}}(\mathbf{p}, d)]에서 최소값을 고르면, 경계는 또렷하게 유지하면서도 내부가 매끈한 시차 맵을 얻을 수 있습니다.
+
+다음 코드는 강한 노이즈를 넣은 스테레오 비용 볼륨에 4방향(좌, 우, 상, 하) SGM 경로 집계를 적용해 단순 WTA 대비 오차가 얼마나 개선되는지 확인합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def sgm_1d_pass(cost_line, p1=0.08, p2=0.35):
+    """1D 경로(길이 N, 시차 D)에 대해 SGM 누적 비용 L_r을 계산합니다."""
+    n, d_cnt = cost_line.shape
+    agg = np.zeros_like(cost_line)
+    agg[0] = cost_line[0]
+    for i in range(1, n):
+        prev = agg[i - 1]  # shape: (D,)
+        min_prev = np.min(prev)
+        # d 유지, d-1(+P1), d+1(+P1), 임의 점프(+P2) 중 최소
+        cand = np.full((4, d_cnt), min_prev + p2, dtype=np.float64)
+        cand[0] = prev
+        cand[1, 1:] = prev[:-1] + p1
+        cand[2, :-1] = prev[1:] + p1
+        agg[i] = cost_line[i] + np.min(cand, axis=0) - min_prev
+    return agg
+
+
+def sgm_4dir_aggregate(cost_vol, p1=0.08, p2=0.35):
+    """4방향(좌->우, 우->좌, 상->하, 하->상) SGM 비용 집계를 수행합니다."""
+    h, w, d_cnt = cost_vol.shape
+    total = np.zeros_like(cost_vol)
+
+    # 수평 2방향
+    for y in range(h):
+        total[y] += sgm_1d_pass(cost_vol[y], p1, p2)
+        total[y] += sgm_1d_pass(cost_vol[y, ::-1], p1, p2)[::-1]
+
+    # 수직 2방향
+    for x in range(w):
+        total[:, x] += sgm_1d_pass(cost_vol[:, x], p1, p2)
+        total[:, x] += sgm_1d_pass(cost_vol[::-1, x], p1, p2)[::-1]
+
+    return total  # shape: (H, W, D)
+
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(7)
+    h, w, d_cnt = 40, 60, 16
+    gt = np.full((h, w), 4, dtype=int)
+    gt[10:30, 18:42] = 11  # 전경 조각상 영역
+
+    # 노이즈가 심한 가상 데이터 비용 볼륨 생성 (정답 시차 근처가 평균적으로 낮음)
+    d_grid = np.arange(d_cnt)[None, None, :]  # shape: (1, 1, 16)
+    base_cost = np.minimum(np.abs(d_grid - gt[:, :, None]) * 0.12, 0.6)
+    noisy_cost = base_cost + rng.uniform(0.0, 0.55, size=base_cost.shape)
+
+    disp_wta = np.argmin(noisy_cost, axis=2)
+    agg_cost = sgm_4dir_aggregate(noisy_cost, p1=0.10, p2=0.45)
+    disp_sgm = np.argmin(agg_cost, axis=2)
+
+    mae_wta = np.mean(np.abs(disp_wta - gt))
+    mae_sgm = np.mean(np.abs(disp_sgm - gt))
+    exact_wta = np.mean(disp_wta == gt) * 100.0
+    exact_sgm = np.mean(disp_sgm == gt) * 100.0
+
+    print(f"WTA (단순 최소): MAE = {mae_wta:.3f} px, 정확 일치율 = {exact_wta:.1f}%")
+    print(f"SGM (4방향 집계): MAE = {mae_sgm:.3f} px, 정확 일치율 = {exact_sgm:.1f}%")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+WTA (단순 최소): MAE = 1.669 px, 정확 일치율 = 58.0%
+SGM (4방향 집계): MAE = 0.012 px, 정확 일치율 = 99.6%
+....
+
+단순 WTA는 잡음 때문에 픽셀의 40% 이상이 틀렸지만, 4방향 SGM 집계를 거치면 물체 경계를 날카롭게 보존하면서도 정확 일치율이 99% 이상으로 극적으로 올라갑니다.
+
+=== 시차 맵에서 3D 포인트 클라우드로
+
+정확한 시차 맵 latexmath:[d(u, v)]를 얻었다면 이제 각 픽셀을 3D 공간 좌표 latexmath:[(X, Y, Z)]로 역투영(back-projection)할 차례입니다. 정류된 왼쪽 카메라의 내부 파라미터가 초점 거리 latexmath:[f], 주점 latexmath:[(c_x, c_y)]이고 베이스라인이 latexmath:[B]라면, 유효한 시차(latexmath:[d > 0])를 가진 모든 픽셀에 대해 3D 좌표는 다음과 같이 계산됩니다.
+
+[stem]
+++++
+Z = \frac{f B}{d}, \qquad X = \frac{(u - c_x)\,Z}{f}, \qquad Y = \frac{(v - c_y)\,Z}{f}
+++++
+
+이를 동차 좌표(homogeneous coordinates) 행렬 latexmath:[\mathbf{Q}]로 한 번에 표기하기도 합니다(OpenCV의 ``reprojectImageTo3D``가 사용하는 형식과 동일합니다).
+
+[stem]
+++++
+\begin{bmatrix} X' \\ Y' \\ Z' \\ W' \end{bmatrix}
+=
+\begin{bmatrix}
+1 & 0 & 0 & -c_x \\
+0 & 1 & 0 & -c_y \\
+0 & 0 & 0 & f \\
+0 & 0 & 1/B & 0
+\end{bmatrix}
+\begin{bmatrix} u \\ v \\ d \\ 1 \end{bmatrix},
+\qquad
+(X, Y, Z) = \left(\frac{X'}{W'}, \frac{Y'}{W'}, \frac{Z'}{W'}\right)
+++++
+
+아래 코드는 시차 맵을 3D 포인트 클라우드로 변환해 캠퍼스 광장 조각상과 배경 건물의 3D 위치 및 크기를 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def disparity_to_point_cloud(disp_map, f, cx, cy, baseline, min_disp=1.0):
+    """시차 맵 (H, W)을 3D 포인트 클라우드 (N, 3)로 역투영합니다."""
+    h, w = disp_map.shape
+    u_grid, v_grid = np.meshgrid(np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64))
+
+    valid = disp_map >= min_disp
+    d = disp_map[valid]  # shape: (N,)
+    u = u_grid[valid]
+    v = v_grid[valid]
+
+    z = (f * baseline) / d
+    x = (u - cx) * z / f
+    y = (v - cy) * z / f
+    points_3d = np.stack([x, y, z], axis=1)  # shape: (N, 3)
+    return points_3d, valid
+
+
+if __name__ == "__main__":
+    h, w = 64, 96
+    f, cx, cy, baseline = 500.0, 48.0, 32.0, 0.20  # f*B = 100.0
+
+    # 배경 시차 10px (Z=10m), 전경 조각상 시차 50px (Z=2m)
+    disp = np.full((h, w), 10.0, dtype=np.float64)
+    disp[16:48, 28:68] = 50.0  # 32px x 40px 영역
+
+    pts, valid = disparity_to_point_cloud(disp, f, cx, cy, baseline)
+    fg_pts = pts[pts[:, 2] < 5.0]
+    bg_pts = pts[pts[:, 2] >= 5.0]
+
+    fg_width_m = fg_pts[:, 0].max() - fg_pts[:, 0].min()
+    fg_height_m = fg_pts[:, 1].max() - fg_pts[:, 1].min()
+
+    print(f"전체 3D 포인트 수: {pts.shape[0]} (shape: {pts.shape})")
+    print(f"전경 조각상 평균 깊이: {fg_pts[:, 2].mean():.2f} m (예상: 2.00 m)")
+    print(f"배경 벽면  평균 깊이: {bg_pts[:, 2].mean():.2f} m (예상: 10.00 m)")
+    print(f"전경 조각상 추정 폭 x 높이: {fg_width_m:.3f} m x {fg_height_m:.3f} m")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+전체 3D 포인트 수: 6144 (shape: (6144, 3))
+전경 조각상 평균 깊이: 2.00 m (예상: 2.00 m)
+배경 벽면  평균 깊이: 10.00 m (예상: 10.00 m)
+전경 조각상 추정 폭 x 높이: 0.156 m x 0.124 m
+....
+
+전경 조각상은 픽셀 폭 39칸(latexmath:[39 \times 2.0 / 500 = 0.156\,\text{m}]), 픽셀 높이 31칸(latexmath:[31 \times 2.0 / 500 = 0.124\,\text{m}])으로 이론값과 소수점 셋째 자리까지 정확히 일치합니다.
+
+=== 요약 및 자가 점검
+
+* **시차와 깊이**: 정류된 스테레오 카메라에서 latexmath:[Z = fB/d]가 성립하며, 깊이 오차는 latexmath:[Z^2]에 비례해 커집니다.
+* **에피폴라 정류**: 두 이미지에 정류 호모그래피를 적용해 기울어진 에피폴라 선을 수평 스캔라인(latexmath:[y_L = y_R])으로 바꿉니다.
+* **매칭 비용과 최적화**: 밝기 변화에 강한 ZNCC 블록 매칭으로 비용 볼륨을 만들고, 좌우 일관성 검사(LRC)와 SGM 다방향 경로 집계로 잡음과 경계 왜곡을 억제합니다.
+* **3D 역투영**: 시차 맵과 내부 파라미터·베이스라인으로 모든 픽셀의 3D 좌표 latexmath:[(X, Y, Z)]를 복원합니다.
+
+.Active Output & Ultralearning Check
+****
+* **문제 1 (손계산)**: 초점 거리 latexmath:[f = 800\,\text{px}], 베이스라인 latexmath:[B = 0.25\,\text{m}]인 스테레오 카메라로 깊이 latexmath:[Z = 5\,\text{m}]에 있는 물체를 촬영했습니다. 이때 시차 latexmath:[d]는 몇 픽셀인가요? 만약 베이스라인을 2배(latexmath:[0.5\,\text{m}])로 늘리면 시차는 어떻게 변하나요?
+  **정답 및 힌트**: latexmath:[d = fB/Z = (800 \times 0.25)/5 = 40\,\text{px}]. 베이스라인을 2배로 늘리면 같은 거리에서 시차도 2배(80px)가 되어 원거리 깊이 해상도가 2배 향상됩니다.
+* **문제 2 (개념 진단)**: 캠퍼스 건물의 새하얀 페인트 벽면에서 블록 매칭 시차 맵이 심하게 깨졌습니다. 원인과 해결 방향 두 가지를 말로 설명해 보세요.
+  **정답 및 힌트**: 무질감(textureless) 영역에서는 모든 후보 시차의 비용이 비슷해 잡음에 지배됩니다. SGM 같은 평활화 정규화(smoothness prior)를 적용하거나, 구조광(structured light)·능동 스테레오 패턴을 투사해 인위적 질감을 부여하는 방법이 있습니다.
+* **실습 연결**: 이어지는 <<lab-pa3>>에서 두 시점의 대응점으로부터 기본 행렬 ``F``, 필수 행렬 ``E``, 카메라 자세, 그리고 3D 포인트 클라우드를 직접 코드로 복원해 보며 <<ch-05-camera-epipolar>>와 이 장의 지식을 하나로 통합합니다.
+****

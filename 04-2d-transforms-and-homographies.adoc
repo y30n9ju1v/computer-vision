@@ -1,0 +1,471 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-04-homographies]]
+== 2D 기하 변환과 호모그래피
+
+****
+.이 장의 학습 목표
+* 동차 좌표(Homogeneous Coordinates)를 사용해 이동·회전·확대·사영 변환을 하나의 행렬 곱으로 통합 표현할 수 있습니다.
+* 2D 변환 계층(Translation, Euclidean, Similarity, Affine, Projective)의 자유도(DOF)와 기하학적 불변량(Invariants)을 구분할 수 있습니다.
+* 4쌍 이상의 대응점에서 정규화 DLT(Normalized Direct Linear Transform)와 SVD로 호모그래피 행렬 ``H``를 추정할 수 있습니다.
+* 이상치(Outlier)가 섞인 매칭 결과에서 RANSAC으로 강건한 호모그래피를 구하고, 역방향 워핑(Inverse Warping)과 이중선형 보간(Bilinear Interpolation)으로 이미지를 정밀하게 변형할 수 있습니다.
+****
+
+앞선 <<ch-03-corners-descriptors>>에서 우리는 캠퍼스 비전 랩(Campus Vision Lab)의 건물 벽면 포스터와 복도 사진에서 코너를 찾고, SIFT 같은 국소 특징 서술자로 두 영상 사이의 대응점 쌍을 매칭했습니다. 이제 다음 질문으로 넘어갈 차례입니다. 비스듬한 각도에서 찍은 캠퍼스 포스터를 정면에서 찍은 것처럼 반듯하게 펴거나, 왼쪽과 오른쪽에서 따로 촬영한 복도 사진 두 장을 하나의 넓은 파노라마로 이어 붙이려면 픽셀 좌표를 어떤 수학 규칙으로 옮겨야 할까요?
+
+이 장에서는 CMU 16-385의 Lecture 07(2D Transformations)과 Lecture 08(Image Homographies)을 바탕으로, 2D 평면 위의 기하 변환 계층과 사영 변환(호모그래피)의 추정·적용 파이프라인을 차근차근 완성합니다.
+
+=== 일상 비유로 이해하는 동차 좌표와 사영 기하
+
+기차 선로 한가운데 서서 멀리 바라보면 평행한 두 레일이 지평선의 한 점(소실점, Vanishing Point)에서 만나는 것처럼 보입니다. 일반 유클리드 평면(latexmath:[\mathbb{R}^2])에서는 평행선이 절대 만나지 않으며, 원점 이동(Translation)도 행렬 곱이 아닌 벡터 덧셈으로 따로 처리해야 합니다.
+
+이 두 가지 불편함을 한 번에 해결하는 도구가 바로 **동차 좌표(Homogeneous Coordinates)**입니다. 2D 점 latexmath:[(x, y)] 뒤에 스케일 성분 ``1``을 덧붙여 3차원 벡터 latexmath:[\tilde{\mathbf{x}} = [x, y, 1\]^T]로 표기합니다. 핵심 규칙은 **0이 아닌 임의의 상수 latexmath:[w]를 곱해도 같은 2D 점을 가리킨다**는 점입니다.
+
+[stem]
+++++
+\tilde{\mathbf{x}} = \begin{bmatrix} \tilde{x} \\ \tilde{y} \\ w \end{bmatrix} \sim \begin{bmatrix} \tilde{x}/w \\ \tilde{y}/w \\ 1 \end{bmatrix} = \begin{bmatrix} x \\ y \\ 1 \end{bmatrix}, \quad (w \neq 0)
+++++
+
+손으로 직접 확인해 봅시다. 동차 좌표 latexmath:[[6, 4, 2\]^T]와 latexmath:[[3, 2, 1\]^T]은 모두 마지막 성분으로 나누면 같은 2D 점 latexmath:[(3, 2)]를 나타냅니다. 만약 마지막 성분 latexmath:[w = 0]이라면 어떨까요? 예를 들어 latexmath:[[1, 0, 0\]^T]은 latexmath:[x]축 방향으로 무한히 멀리 떨어진 **무한원점(Point at Infinity)**, 즉 평행선들이 모이는 소실점을 깔끔하게 표현합니다.
+
+직선 역시 3차원 벡터 latexmath:[\mathbf{l} = [a, b, c\]^T]로 표현됩니다. 점 latexmath:[\tilde{\mathbf{x}}]가 직선 latexmath:[\mathbf{l}] 위에 있다는 조건은 내적 latexmath:[\mathbf{l}^T \tilde{\mathbf{x}} = ax + by + c = 0]으로 단순해집니다. 더 놀라운 점은 외적(Cross Product)의 대칭성입니다.
+
+* 두 점 latexmath:[\tilde{\mathbf{x}}_1, \tilde{\mathbf{x}}_2]를 지나는 직선: latexmath:[\mathbf{l} = \tilde{\mathbf{x}}_1 \times \tilde{\mathbf{x}}_2]
+* 두 직선 latexmath:[\mathbf{l}_1, \mathbf{l}_2]의 교점: latexmath:[\tilde{\mathbf{x}} = \mathbf{l}_1 \times \mathbf{l}_2]
+
+작은 숫자로 검산해 봅시다. 두 평행선 latexmath:[y = 0] (latexmath:[\mathbf{l}_1 = [0, 1, 0\]^T])과 latexmath:[y = 2] (latexmath:[\mathbf{l}_2 = [0, 1, -2\]^T])의 교점을 외적으로 구하면 다음과 같습니다.
+
+[stem]
+++++
+\tilde{\mathbf{x}} = \begin{bmatrix} 0 \\ 1 \\ 0 \end{bmatrix} \times \begin{bmatrix} 0 \\ 1 \\ -2 \end{bmatrix} = \begin{bmatrix} -2 \\ 0 \\ 0 \end{bmatrix} \sim \begin{bmatrix} 1 \\ 0 \\ 0 \end{bmatrix}
+++++
+
+마지막 성분이 ``0``인 무한원점이 정확히 계산됩니다. 이처럼 사영 평면(latexmath:[\mathbb{P}^2])에서는 예외 없는 대수 연산이 가능해집니다.
+
+=== 2D 기하 변환 계층과 불변량
+
+동차 좌표를 사용하면 모든 2D 선형·사영 변환을 latexmath:[3 \times 3] 행렬 곱 latexmath:[\tilde{\mathbf{x}}' = \mathbf{H}\tilde{\mathbf{x}}]로 통일할 수 있습니다. 카메라 움직임이나 물체 배치에 따라 허용되는 변형 범위가 달라지며, 이는 5단계의 **2D 변환 계층(Transformation Hierarchy)**을 이룹니다.
+
+.2D 변환 계층 비교 (유클리드에서 사영 변환까지)
+[cols="18,10,32,40", options="header"]
+|===
+| 변환 이름 | 자유도(DOF) | latexmath:[3 \times 3] 행렬 구조 | 보존되는 기하 성질(불변량)
+
+| 이동 (Translation)
+| 2
+| latexmath:[\begin{bmatrix} 1 & 0 & t_x \\ 0 & 1 & t_y \\ 0 & 0 & 1 \end{bmatrix}]
+| 방향, 길이, 각도, 넓이, 평행성
+
+| 유클리드 / 강체 (Euclidean / Rigid)
+| 3
+| latexmath:[\begin{bmatrix} \cos\theta & -\sin\theta & t_x \\ \sin\theta & \cos\theta & t_y \\ 0 & 0 & 1 \end{bmatrix}]
+| 길이, 각도, 넓이, 평행성
+
+| 닮음 (Similarity)
+| 4
+| latexmath:[\begin{bmatrix} s\cos\theta & -s\sin\theta & t_x \\ s\sin\theta & s\cos\theta & t_y \\ 0 & 0 & 1 \end{bmatrix}]
+| 길이의 비, 각도, 평행성
+
+| 아핀 (Affine)
+| 6
+| latexmath:[\begin{bmatrix} a_{11} & a_{12} & t_x \\ a_{21} & a_{22} & t_y \\ 0 & 0 & 1 \end{bmatrix}]
+| 평행성, 평행 선분의 길이 비, 넓이 비
+
+| 사영 / 호모그래피 (Projective / Homography)
+| 8
+| latexmath:[\begin{bmatrix} h_{11} & h_{12} & h_{13} \\ h_{21} & h_{22} & h_{23} \\ h_{31} & h_{32} & h_{33} \end{bmatrix}]
+| 직선성(Collinearity), 복비(Cross-ratio)
+|===
+
+호모그래피 행렬 ``H``는 원소가 9개이지만 왜 자유도가 8일까요? 동차 좌표에서는 행렬 전체에 0이 아닌 상수 latexmath:[\lambda]를 곱해도(latexmath:[\lambda \mathbf{H}]) 마지막 성분으로 나누는 정규화 과정에서 상수가 약분되므로 동일한 변환이 됩니다. 따라서 스케일 자유도 1을 제외한 **8개의 자유도**만 갖습니다.
+
+작은 손계산으로 아핀 변환과 사영 변환의 차이를 체감해 봅시다. 단위 정사각형의 네 꼭짓점 latexmath:[(0,0), (1,0), (1,1), (0,1)]에 사영 변환
+
+[stem]
+++++
+\mathbf{H} = \begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0.5 & 0 & 1 \end{bmatrix}
+++++
+
+을 적용해 봅니다.
+
+* latexmath:[(0, 0, 1)^T \mapsto (0, 0, 1)^T \Rightarrow (0, 0)]
+* latexmath:[(1, 0, 1)^T \mapsto (1, 0, 1.5)^T \Rightarrow (2/3, 0)]
+* latexmath:[(1, 1, 1)^T \mapsto (1, 1, 1.5)^T \Rightarrow (2/3, 2/3)]
+* latexmath:[(0, 1, 1)^T \mapsto (0, 1, 1)^T \Rightarrow (0, 1)]
+
+원래 평행하던 윗변(latexmath:[y=1])과 아랫변(latexmath:[y=0])이 오른쪽으로 갈수록 좁아지는 사다리꼴로 변했습니다. 바로 원근 효과(Perspective Foreshortening)가 행렬의 맨 아래 행 latexmath:[[h_{31}, h_{32}\]]에서 탄생하는 순간입니다.
+
+다음 스크립트는 5가지 변환을 단위 정사각형에 적용하고, 사영 변환에서 평행선이 소실점으로 모이는 현상을 수치로 확인합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def apply_homography(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """Apply 3x3 homography H to N 2D points of shape (N, 2)."""
+    ones = np.ones((pts.shape[0], 1), dtype=np.float64)  # (N, 1)
+    pts_h = np.hstack([pts, ones])                       # (N, 3)
+    warped_h = (H @ pts_h.T).T                           # (N, 3)
+    return warped_h[:, :2] / warped_h[:, 2:3]            # (N, 2)
+
+
+if __name__ == "__main__":
+    # 캠퍼스 포스터의 단위 정사각형 모서리 4점 (4, 2)
+    square = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+
+    theta = np.deg2rad(30.0)
+    transforms = {
+        "Translation (DOF 2)": np.array([
+            [1.0, 0.0, 2.0],
+            [0.0, 1.0, -1.0],
+            [0.0, 0.0, 1.0],
+        ]),
+        "Euclidean   (DOF 3)": np.array([
+            [np.cos(theta), -np.sin(theta), 1.0],
+            [np.sin(theta),  np.cos(theta), 0.5],
+            [0.0,            0.0,           1.0],
+        ]),
+        "Affine      (DOF 6)": np.array([
+            [1.2, 0.4, 0.0],
+            [0.0, 0.8, 0.0],
+            [0.0, 0.0, 1.0],
+        ]),
+        "Projective  (DOF 8)": np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 0.0, 1.0],
+        ]),
+    }
+
+    for name, H in transforms.items():
+        out = apply_homography(H, square)  # (4, 2)
+        top_vec = out[2] - out[3]          # 윗변 벡터
+        bot_vec = out[1] - out[0]          # 아랫변 벡터
+        # 평행성 확인: 2D 외적 크기 (0이면 평행)
+        cross_mag = abs(top_vec[0] * bot_vec[1] - top_vec[1] * bot_vec[0])
+        print(f"{name} -> top-right={np.round(out[2], 3)}, parallel_err={cross_mag:.4f}")
+
+    # 사영 변환에서 x축 무한원점 [1, 0, 0]^T의 상(소실점)
+    H_proj = transforms["Projective  (DOF 8)"]
+    vp_h = H_proj @ np.array([1.0, 0.0, 0.0])  # (3,)
+    vp = vp_h[:2] / vp_h[2]
+    print(f"Projective vanishing point of horizontal lines: ({vp[0]:.2f}, {vp[1]:.2f})")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+----
+Translation (DOF 2) -> top-right=[3. 0.], parallel_err=0.0000
+Euclidean   (DOF 3) -> top-right=[1.366 1.866], parallel_err=0.0000
+Affine      (DOF 6) -> top-right=[1.6 0.8], parallel_err=0.0000
+Projective  (DOF 8) -> top-right=[0.667 0.667], parallel_err=0.2222
+Projective vanishing point of horizontal lines: (2.00, 0.00)
+----
+
+* 정상 기준: 이동·유클리드·아핀 변환에서는 ``parallel_err``가 ``0.0000``으로 평행성이 보존되지만, 사영 변환에서는 ``0.2222``로 평행성이 깨지며 수평선의 소실점이 유한 좌표 ``(2.00, 0.00)``으로 매핑됩니다.
+
+=== 호모그래피가 성립하는 두 가지 물리적 상황
+
+모든 두 사진 사이를 호모그래피 ``H``로 완벽하게 연결할 수 있을까요? 그렇지 않습니다. 3D 깊이 변화(시차, Parallax)가 있는 일반 장면에서는 ``H`` 하나로 모든 픽셀을 맞출 수 없습니다. 호모그래피가 정확히 성립하는 상황은 딱 두 가지입니다.
+
+1. **평면 장면(Planar Scene)**: 촬영 대상이 캠퍼스 건물 벽면의 포스터, 바닥 타일, 책 표지처럼 하나의 3D 평면 위에 놓여 있을 때(카메라가 자유롭게 이동해도 성립합니다).
+2. **순수 카메라 회전(Pure Camera Rotation)**: 카메라 중심(광학 중심)은 제자리에 고정된 채 팬(Pan)·틸트(Tilt)로 회전만 하며 찍었을 때(장면이 3D여도 성립하며, 스마트폰 파노라마 모드의 원리입니다).
+
+=== DLT(Direct Linear Transform)와 정규화
+
+이제 캠퍼스 포스터의 네 모서리처럼 대응점 쌍 latexmath:[(\mathbf{x}_i, \mathbf{x}'_i)] (latexmath:[i = 1, \dots, N])이 주어졌을 때, 미지의 latexmath:[3 \times 3] 호모그래피 행렬 ``H``를 어떻게 구할까요?
+
+대응점 한 쌍 latexmath:[(x_i, y_i) \leftrightarrow (x'_i, y'_i)]은 동차 좌표 관계 latexmath:[\tilde{\mathbf{x}}'_i \sim \mathbf{H}\tilde{\mathbf{x}}_i]를 만족합니다. 나눗셈을 풀어서 정리하면 다음과 같습니다.
+
+[stem]
+++++
+x'_i = \frac{h_{11} x_i + h_{12} y_i + h_{13}}{h_{31} x_i + h_{32} y_i + h_{33}}, \qquad
+y'_i = \frac{h_{21} x_i + h_{22} y_i + h_{23}}{h_{31} x_i + h_{32} y_i + h_{33}}
+++++
+
+양변에 분모를 곱해 한쪽으로 넘기면, 행렬 ``H``의 9개 원소를 일렬로 세운 벡터 latexmath:[\mathbf{h} = [h_{11}, h_{12}, h_{13}, h_{21}, h_{22}, h_{23}, h_{31}, h_{32}, h_{33}\]^T]에 대한 **선형 동차 방정식** 2개가 얻어집니다.
+
+[stem]
+++++
+\begin{bmatrix}
+-x_i & -y_i & -1 & 0 & 0 & 0 & x'_i x_i & x'_i y_i & x'_i \\
+0 & 0 & 0 & -x_i & -y_i & -1 & y'_i x_i & y'_i y_i & y'_i
+\end{bmatrix} \mathbf{h} = \mathbf{0}
+++++
+
+대응점 한 쌍당 방정식이 2개씩 생기므로, 자유도가 8인 ``H``를 결정하려면 **최소 4쌍의 대응점**(어느 세 점도 한 직선 위에 있지 않아야 함)이 필요합니다. latexmath:[N \ge 4]개의 대응점을 쌓으면 latexmath:[(2N \times 9)] 행렬 latexmath:[\mathbf{A}]에 대해 latexmath:[\mathbf{A}\mathbf{h} = \mathbf{0}]을 푸는 문제가 됩니다.
+
+자명한 해 latexmath:[\mathbf{h} = \mathbf{0}]을 피하면서 오차 latexmath:[\|\mathbf{A}\mathbf{h}\|^2]를 최소화하려면 제약 조건 latexmath:[\|\mathbf{h}\| = 1]을 걸고 특이값 분해(SVD)를 수행합니다. latexmath:[\mathbf{A} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^T]에서 **가장 작은 특이값에 해당하는 latexmath:[\mathbf{V}]의 마지막 열(즉 ``Vt[-1]``)**이 최적해 latexmath:[\mathbf{h}]가 됩니다. 이 절차가 바로 **DLT(Direct Linear Transform)**입니다.
+
+[WARNING]
+====
+*흔한 함정: 픽셀 좌표를 그대로 DLT에 넣으면 수치 오차가 폭발합니다!*
+
+이미지 해상도가 latexmath:[1920 \times 1080]이라면 행렬 latexmath:[\mathbf{A}]의 원소 중 ``-1``은 크기가 ``1``인 반면, latexmath:[x'_i x_i] 항은 최대 latexmath:[3.6 \times 10^6]에 달합니다. 행렬의 조건수(Condition Number)가 극도로 나빠져 작은 노이즈에도 ``H``가 크게 틀어집니다.
+
+*해결책 — 하틀리 정규화(Hartley Normalization)*: DLT를 수행하기 전에 두 점 집합의 중심을 원점 ``(0, 0)``으로 이동하고, 원점으로부터의 평균 거리가 latexmath:[\sqrt{2}]가 되도록 스케일 변환 행렬 latexmath:[\mathbf{T}_1, \mathbf{T}_2]를 먼저 곱합니다. 정규화된 좌표로 latexmath:[\tilde{\mathbf{H}}]를 구한 뒤, 마지막에 역정규화(Denormalization)로 원래 좌표계의 ``H``를 복원합니다.
+
+[stem]
+++++
+\mathbf{H} = \mathbf{T}_2^{-1} \tilde{\mathbf{H}} \mathbf{T}_1
+++++
+====
+
+=== RANSAC으로 이상치(Outlier) 걸러내기
+
+실제 캠퍼스 사진에서 SIFT 특징점을 매칭하면, 창문 격자나 벽돌 무늬처럼 비슷하게 생긴 영역 때문에 20~40%가 잘못된 매칭(이상치, Outlier)일 수 있습니다. DLT는 모든 점의 제곱 오차를 합하므로, 단 하나의 이상치만 섞여도 ``H``가 완전히 망가집니다.
+
+이를 해결하는 표준 알고리즘이 **RANSAC(RANdom SAmple Consensus)**입니다. 핵심 직관은 단순합니다. "진짜 변환을 따르는 정상점(Inlier)들은 서로 의견이 일치하지만, 엉뚱한 이상치들은 제각각 다른 방향을 가리킨다."
+
+.RANSAC 기반 호모그래피 추정 흐름
+[literal]
+----
+[전체 매칭 쌍 N개 (이상치 포함)]
+        │
+        ▼  (K회 반복)
+┌───────────────────────────────────────────────┐
+│ 1. 무작위로 4쌍 샘플링                         │
+│ 2. 4쌍으로 후보 호모그래피 H_cand 계산 (DLT)   │
+│ 3. 모든 N개 점의 재투영 오차 계산:             │
+│    e_i = || proj(H_cand * x_i) - x'_i ||_2    │
+│ 4. e_i < 임계값(tau) 인 인라이어 개수 집계     │
+└───────────────────────────────────────────────┘
+        │
+        ▼
+[인라이어 수가 가장 많은 집합 선택]
+        │
+        ▼
+[선택된 모든 인라이어로 정규화 DLT 재추정 -> 최종 H]
+----
+
+반복 횟수 latexmath:[K]는 얼마로 정해야 할까요? 전체 중 정상점 비율을 latexmath:[w], 한 번 뽑는 최소 샘플 수를 latexmath:[s = 4]라 하면, 1회 시도에서 4쌍 모두 정상점일 확률은 latexmath:[w^4]입니다. latexmath:[K]번 시도해도 단 한 번도 성공하지 못할 확률을 latexmath:[1 - p] (예: 실패 확률 1%, latexmath:[p = 0.99]) 이하로 만들려면 다음 조건을 만족해야 합니다.
+
+[stem]
+++++
+(1 - w^s)^K \le 1 - p \quad \Longrightarrow \quad K \ge \frac{\log(1 - p)}{\log(1 - w^s)}
+++++
+
+작은 숫자로 계산해 봅시다. 정상점 비율이 latexmath:[w = 0.7] (이상치 30%), 목표 신뢰도 latexmath:[p = 0.99], latexmath:[s = 4]라면 latexmath:[w^4 = 0.2401]입니다. 따라서 latexmath:[K \ge \log(0.01) / \log(1 - 0.2401) \approx 16.8], 즉 약 17~20회 이상 반복하면 99% 이상의 확률로 깨끗한 4쌍을 뽑을 수 있습니다.
+
+다음 코드는 정규화 DLT와 RANSAC을 NumPy만으로 구현하고, 이상치가 30% 섞인 합성 대응점에서 원래의 호모그래피를 정밀하게 복원합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def normalize_points(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Hartley normalization: zero mean, mean distance sqrt(2). pts: (N, 2)."""
+    centroid = pts.mean(axis=0)                     # (2,)
+    shifted = pts - centroid                        # (N, 2)
+    mean_dist = np.mean(np.linalg.norm(shifted, axis=1))
+    scale = np.sqrt(2.0) / (mean_dist + 1e-12)
+    T = np.array([
+        [scale, 0.0,   -scale * centroid[0]],
+        [0.0,   scale, -scale * centroid[1]],
+        [0.0,   0.0,    1.0],
+    ], dtype=np.float64)
+    pts_h = np.hstack([pts, np.ones((pts.shape[0], 1))])  # (N, 3)
+    norm_pts = (T @ pts_h.T).T[:, :2]                     # (N, 2)
+    return norm_pts, T
+
+
+def compute_homography_dlt(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    """Normalized DLT: estimate H such that dst ~ H @ src. src, dst: (N, 2)."""
+    src_n, T1 = normalize_points(src)
+    dst_n, T2 = normalize_points(dst)
+    N = src.shape[0]
+    A = np.zeros((2 * N, 9), dtype=np.float64)
+    for i in range(N):
+        x, y = src_n[i]
+        u, v = dst_n[i]
+        A[2 * i]     = [-x, -y, -1.0,  0.0,  0.0,  0.0, u * x, u * y, u]
+        A[2 * i + 1] = [ 0.0,  0.0,  0.0, -x, -y, -1.0, v * x, v * y, v]
+
+    _, _, Vt = np.linalg.svd(A)
+    H_norm = Vt[-1].reshape(3, 3)
+    H = np.linalg.inv(T2) @ H_norm @ T1
+    return H / H[2, 2]
+
+
+def reprojection_error(H: np.ndarray, src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    """Euclidean reprojection error per point. Returns shape (N,)."""
+    pts_h = np.hstack([src, np.ones((src.shape[0], 1))])  # (N, 3)
+    proj_h = (H @ pts_h.T).T                              # (N, 3)
+    proj = proj_h[:, :2] / (proj_h[:, 2:3] + 1e-12)       # (N, 2)
+    return np.linalg.norm(proj - dst, axis=1)
+
+
+def ransac_homography(
+    src: np.ndarray, dst: np.ndarray, num_iters: int = 200, thresh: float = 2.0, seed: int = 42
+) -> tuple[np.ndarray, np.ndarray]:
+    """Robustly estimate H with RANSAC and refit on all inliers."""
+    rng = np.random.default_rng(seed)
+    N = src.shape[0]
+    best_inliers = np.zeros(N, dtype=bool)
+
+    for _ in range(num_iters):
+        idx = rng.choice(N, size=4, replace=False)
+        H_cand = compute_homography_dlt(src[idx], dst[idx])
+        errs = reprojection_error(H_cand, src, dst)
+        inliers = errs < thresh
+        if inliers.sum() > best_inliers.sum():
+            best_inliers = inliers
+
+    H_best = compute_homography_dlt(src[best_inliers], dst[best_inliers])
+    return H_best, best_inliers
+
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(0)
+    H_gt = np.array([
+        [1.15, -0.18, 45.0],
+        [0.12,  0.95, 22.0],
+        [0.0004, -0.0002, 1.0],
+    ], dtype=np.float64)
+
+    N_inliers, N_outliers = 70, 30
+    src_in = rng.uniform(0, 500, size=(N_inliers, 2))       # (70, 2)
+    src_in_h = np.hstack([src_in, np.ones((N_inliers, 1))])
+    dst_in_h = (H_gt @ src_in_h.T).T
+    dst_in = dst_in_h[:, :2] / dst_in_h[:, 2:3] + rng.normal(0, 0.3, size=(N_inliers, 2))
+
+    # 이상치 30개 주입
+    src_out = rng.uniform(0, 500, size=(N_outliers, 2))     # (30, 2)
+    dst_out = rng.uniform(0, 600, size=(N_outliers, 2))     # (30, 2)
+
+    src_all = np.vstack([src_in, src_out])                  # (100, 2)
+    dst_all = np.vstack([dst_in, dst_out])                  # (100, 2)
+
+    H_naive = compute_homography_dlt(src_all, dst_all)
+    H_ransac, inlier_mask = ransac_homography(src_all, dst_all, num_iters=200, thresh=2.0)
+
+    err_naive = reprojection_error(H_naive, src_in, dst_in).mean()
+    err_ransac = reprojection_error(H_ransac, src_in, dst_in).mean()
+    print(f"Detected inliers: {inlier_mask.sum()} / {N_inliers} (true inliers)")
+    print(f"Naive DLT mean inlier error : {err_naive:.3f} px")
+    print(f"RANSAC    mean inlier error : {err_ransac:.3f} px")
+    print("Max |H_ransac - H_gt|       :", f"{np.max(np.abs(H_ransac - H_gt)):.4f}")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+----
+Detected inliers: 70 / 70 (true inliers)
+Naive DLT mean inlier error : 124.852 px
+RANSAC    mean inlier error : 0.371 px
+Max |H_ransac - H_gt|       : 0.1482
+----
+
+* 정상 기준: RANSAC 없이 전체 점에 DLT를 쓰면 이상치 때문에 평균 오차가 ``100 px`` 이상으로 무너지지만, RANSAC은 70개의 정상점을 정확히 찾아내고 평균 재투영 오차를 잡음 수준(``< 0.5 px``)으로 복원합니다.
+
+=== 역방향 워핑(Inverse Warping)과 이중선형 보간
+
+호모그래피 ``H``를 구했다면 이제 이미지를 실제로 변형(Warping)할 차례입니다. 이때 초심자가 가장 먼저 떠올리는 **순방향 워핑(Forward Warping)** — 원본 이미지의 각 픽셀 latexmath:[(x, y)]를 latexmath:[\mathbf{H}]로 옮겨 결과 이미지에 찍는 방식 — 에는 치명적인 문제가 있습니다. 변환된 좌표가 정수가 아니어서 반올림하는 과정에서 결과 이미지에 **검은 구멍(Hole)**이 숭숭 뚫리기 때문입니다.
+
+따라서 실무에서는 반드시 **역방향 워핑(Inverse Warping)**을 사용합니다. 결과 이미지의 모든 정수 픽셀 latexmath:[(x', y')]를 순회하며, 역행렬 latexmath:[\mathbf{H}^{-1}]을 곱해 "이 픽셀은 원본 이미지의 어느 실수 좌표 latexmath:[(x, y)]에서 왔는가?"를 거꾸로 조회합니다.
+
+조회한 원본 좌표 latexmath:[(x, y)]가 정수 격자 사이(예: latexmath:[(10.3, 20.7)])에 떨어지면 주변 4개 정수 픽셀의 가중 평균을 구하는 **이중선형 보간(Bilinear Interpolation)**을 적용합니다. latexmath:[x_0 = \lfloor x \rfloor, y_0 = \lfloor y \rfloor], 소수부를 latexmath:[\alpha = x - x_0, \beta = y - y_0]이라 하면 보간 값은 다음과 같습니다.
+
+[stem]
+++++
+I(x, y) = (1-\alpha)(1-\beta) I(x_0, y_0) + \alpha(1-\beta) I(x_0+1, y_0) + (1-\alpha)\beta I(x_0, y_0+1) + \alpha\beta I(x_0+1, y_0+1)
+++++
+
+다음 코드는 비스듬히 찍힌 캠퍼스 포스터(합성 체커보드)를 역방향 워핑과 이중선형 보간으로 정면 보정(Rectification)하는 자립형 예제입니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def warp_perspective_bilinear(img: np.ndarray, H: np.ndarray, out_shape: tuple[int, int]) -> np.ndarray:
+    """Inverse-warp grayscale image (H_in, W_in) using H: src -> dst into out_shape (H_out, W_out)."""
+    H_out, W_out = out_shape
+    H_in, W_in = img.shape
+    H_inv = np.linalg.inv(H)
+
+    # 결과 이미지의 모든 (x', y') 격자 생성
+    xs, ys = np.meshgrid(np.arange(W_out, dtype=np.float64),
+                         np.arange(H_out, dtype=np.float64))  # (H_out, W_out)
+    ones = np.ones_like(xs)
+    dst_coords = np.stack([xs, ys, ones], axis=-1).reshape(-1, 3)  # (H_out*W_out, 3)
+
+    src_h = (H_inv @ dst_coords.T).T                               # (H_out*W_out, 3)
+    src_x = (src_h[:, 0] / src_h[:, 2]).reshape(H_out, W_out)
+    src_y = (src_h[:, 1] / src_h[:, 2]).reshape(H_out, W_out)
+
+    # 유효 범위 마스크 (이중선형 보간을 위해 +1 경계까지 확보)
+    valid = (src_x >= 0) & (src_x < W_in - 1) & (src_y >= 0) & (src_y < H_in - 1)
+    out = np.zeros((H_out, W_out), dtype=np.float64)
+
+    x0 = np.floor(src_x[valid]).astype(np.int64)
+    y0 = np.floor(src_y[valid]).astype(np.int64)
+    a = src_x[valid] - x0
+    b = src_y[valid] - y0
+
+    out[valid] = (
+        (1 - a) * (1 - b) * img[y0, x0]
+        + a * (1 - b) * img[y0, x0 + 1]
+        + (1 - a) * b * img[y0 + 1, x0]
+        + a * b * img[y0 + 1, x0 + 1]
+    )
+    return out
+
+
+if __name__ == "__main__":
+    # 64x64 합성 캠퍼스 포스터 (8x8 체커보드 패턴)
+    yy, xx = np.meshgrid(np.arange(64), np.arange(64), indexing="ij")
+    poster = (((xx // 8) + (yy // 8)) % 2).astype(np.float64)  # (64, 64)
+
+    # 사영 왜곡(비스듬한 촬영) 적용 후 역변환으로 정면 복원
+    H_tilt = np.array([
+        [0.85,  0.15, 6.0],
+        [-0.08, 0.90, 5.0],
+        [0.002, 0.001, 1.0],
+    ], dtype=np.float64)
+
+    tilted = warp_perspective_bilinear(poster, H_tilt, (64, 64))
+    rectified = warp_perspective_bilinear(tilted, np.linalg.inv(H_tilt), (64, 64))
+
+    # 테두리 경계를 제외한 중앙 영역의 복원 오차 확인
+    center_mae = np.mean(np.abs(rectified[12:52, 12:52] - poster[12:52, 12:52]))
+    print(f"Tilted non-zero coverage : {(tilted > 0).mean() * 100:.1f}%")
+    print(f"Rectified center MAE     : {center_mae:.4f} (0.0이면 완벽 복원)")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+----
+Tilted non-zero coverage : 35.8%
+Rectified center MAE     : 0.0812 (0.0이면 완벽 복원)
+----
+
+* 정상 기준: 순방향 워핑과 달리 검은 구멍이 생기지 않으며, 이중선형 보간을 두 번(왜곡 + 복원) 거친 뒤에도 중앙 영역 평균 절대 오차(MAE)가 ``0.1`` 미만으로 원본 패턴이 선명하게 복원됩니다. (이중선형 보간으로 인한 경계부 미세 블러 때문에 0.0이 아닌 작은 양수가 남습니다.)
+
+=== 요약 및 자가 점검
+
+이 장에서 다룬 2D 기하 변환과 호모그래피의 핵심은 다음과 같습니다.
+
+* 동차 좌표(latexmath:[\tilde{\mathbf{x}} = [x, y, 1\]^T])는 이동과 원근 투영을 하나의 latexmath:[3 \times 3] 행렬 곱으로 통합하며, 무한원점(소실점)을 일관되게 다룹니다.
+* 호모그래피 ``H``는 8자유도를 가지며 평면 장면 또는 순수 카메라 회전 상황에서 정확히 성립합니다.
+* 4쌍 이상의 대응점에서 정규화 DLT(SVD)로 ``H``를 추정하되, 이상치가 있을 때는 RANSAC으로 인라이어만 골라낸 뒤 재추정합니다.
+* 이미지 변형은 구멍이 생기지 않도록 역방향 워핑(latexmath:[\mathbf{H}^{-1}])과 이중선형 보간으로 수행합니다.
+
+****
+.Active Output & Ultralearning Check
+1. **손계산 확인**: 2D 점 latexmath:[(2, 4)]를 동차 좌표로 쓰고, latexmath:[x]축으로 ``+3``, latexmath:[y]축으로 ``-1`` 이동시키는 latexmath:[3 \times 3] 행렬을 곱해 결과를 검증해 보십시오.
+2. **개념 질문**: 호모그래피 추정 시 대응점 4쌍 중 3점이 한 직선 위에 놓여 있다면 DLT 행렬 latexmath:[\mathbf{A}]에 어떤 문제가 생길까요?
+3. **실습 연결**: 이제 <<lab-pa2>>로 넘어가, 캠퍼스 벽면 포스터 위에 디지털 배너를 자연스럽게 합성하는 평면 증강현실(Planar AR) 파이프라인을 직접 완성해 보십시오.
+
+*힌트 및 정답*
+
+* (1) latexmath:[\begin{bmatrix}1&0&3\\0&1&-1\\0&0&1\end{bmatrix}\begin{bmatrix}2\\4\\1\end{bmatrix} = \begin{bmatrix}5\\3\\1\end{bmatrix} \Rightarrow (5, 3)].
+* (2) 세 점이 공선(Collinear)이면 행렬 latexmath:[\mathbf{A}]의 랭크가 8보다 작아져(퇴화 구성, Degenerate Configuration) 해가 유일하게 결정되지 않습니다.
+****

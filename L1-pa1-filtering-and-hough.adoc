@@ -1,0 +1,267 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[lab-pa1]]
+== [실습 1 / PA 1] 영상 필터링과 허프 변환 파이프라인 구현
+
+.실습 목표 및 완료 기준
+****
+* **대응 과제**: CMU 16-385 Programming Assignment 1 (Image Filtering and Hough Transform)
+* **구현 대상**: 2D 합성곱(``my_image_filter``), 에지 및 비최대 억제(``my_edge_filter``), 극좌표 허프 누산기(``my_hough_transform``), 누산기 피크 추출(``my_hough_lines``)의 4개 핵심 함수를 순수 NumPy로 완성합니다.
+* **완료 기준**: 외부 이미지 파일 없이 합성된 캠퍼스 비전 랩(Campus Vision Lab) 복도·포스터 영상에서 CPU 5초 이내에 실행되어 4개의 주요 직선을 오차 범위(``rho <= 2.0 px``, ``theta <= 3.0 deg``) 내에서 검출하고 모든 ``assert`` 불변량을 통과해야 합니다.
+****
+
+이 실습은 Part 1(<<ch-01-filtering>>, <<ch-02-pyramids-hough>>)에서 배운 이론을 하나의 종단간(end-to-end) 직선 검출기로 엮어 보는 첫 번째 실전 프로젝트입니다.
+OpenCV의 ``cv2.Canny``나 ``cv2.HoughLines``를 호출하는 대신, **밑바닥부터 NumPy 배열 연산만으로 직접 구현**함으로써 필터 패딩, 그래디언트 방향 양자화, 벡터화 허프 투표, 그리고 누산기 비최대 억제(NMS)의 내부 동작을 완전히 손에 익힙니다.
+
+=== 파이프라인 구조와 단계별 핵심 복습
+
+전체 파이프라인은 입력 영상에서 시작해 4개의 함수를 순차적으로 통과하며 최종 직선 파라미터 목록 latexmath:[(\rho_i, \theta_i)]를 반환합니다.
+
+.개념 흐름 도식: PA 1 종단간 직선 검출 파이프라인
+[literal]
+----
+  합성 입력 영상 (H x W, float64)
+        │
+        ▼  [1] my_image_filter(img0, h)
+  2D 합성곱 결과 (H x W) ── 커널 180도 뒤집기 + 경계 패딩 + 슬라이딩 윈도우
+        │
+        ▼  [2] my_edge_filter(img0, sigma)
+  1픽셀 에지 맵 (H x W) ── 가우시안 블러 -> 소벨 (Ix, Iy) -> 4방향 NMS
+        │
+        ▼  [3] my_hough_transform(edge_bin, rho_res, theta_res)
+  허프 누산기 H (N_rho x N_theta) ── ρ = x cosθ + y sinθ 벡터화 투표
+        │
+        ▼  [4] my_hough_lines(H, n_lines, nms_radius)
+  상위 직선 목록 [(rho_k, theta_k), ...] ── 누산기 2D NMS 피크 추출
+----
+
+각 함수의 입출력 규격과 핵심 구현 포인트는 다음과 같습니다.
+
+[cols="2,2,4", options="header"]
+|===
+| 함수 이름 | 입력 → 출력 Shape | 핵심 구현 포인트
+| `` ``my_image_filter`` `` | ``(H, W), (kh, kw)`` → ``(H, W)`` | **합성곱**이므로 커널을 ``h[::-1, ::-1]``로 180° 뒤집은 뒤 ``reflect`` 패딩으로 경계 크기 유지.
+| `` ``my_edge_filter`` `` | ``(H, W), sigma`` → ``(H, W)`` | 가우시안 블러 후 소벨 ``Ix, Iy`` 계산, ``atan2(Iy, Ix)``를 ``0°, 45°, 90°, 135°``로 양자화해 앞뒤 이웃 비교(NMS).
+| `` ``my_hough_transform`` `` | ``(H, W)`` → ``(N_rho, N_theta)`` | 이진 에지 픽셀 ``(x, y)``에 대해 latexmath:[\rho = x\cos\theta + y\sin\theta]를 행렬 브로드캐스팅과 ``np.add.at``으로 고속 투표.
+| `` ``my_hough_lines`` `` | ``(N_rho, N_theta)`` → ``n_lines``개 인덱스 | 최댓값 피크를 하나 뽑을 때마다 반경 ``nms_radius`` 주변 투표칸을 0으로 억제해 중복 직선 방지.
+|===
+
+=== 완결 실습 코드: 합성 캠퍼스 복도·포스터 장면에서 직선 검출하기
+
+아래 스크립트는 외부 데이터셋 없이도 바로 실행할 수 있도록, 밝은 포스터 사각형의 네 변(수평선 2개, 수직선 2개)과 약한 가우시안 노이즈가 포함된 ``96×96`` 캠퍼스 비전 랩 테스트 영상을 내부에서 생성합니다.
+복사해 ``pa1_hough_pipeline.py``로 저장한 뒤 ``python3 pa1_hough_pipeline.py``로 실행해 보세요.
+
+[source,python]
+----
+import time
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
+
+def make_gaussian_kernel_2d(sigma: float) -> np.ndarray:
+    """표준편차 sigma에 맞는 홀수 크기의 정규화된 2D 가우시안 커널을 생성합니다."""
+    hsize = 2 * int(np.ceil(3.0 * sigma)) + 1
+    r = hsize // 2
+    ax = np.arange(-r, r + 1, dtype=np.float64)
+    xx, yy = np.meshgrid(ax, ax)
+    k = np.exp(-(xx ** 2 + yy ** 2) / (2.0 * sigma ** 2))
+    return k / k.sum()  # shape: (hsize, hsize)
+
+
+def my_image_filter(img0: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """2D 합성곱(Convolution)을 순수 NumPy로 수행합니다."""
+    img = img0.astype(np.float64)
+    # 합성곱은 커널을 180도 회전(상하·좌우 반전)하여 상관 연산을 수행합니다.
+    k = h[::-1, ::-1].astype(np.float64)
+    kh, kw = k.shape
+    pad_h, pad_w = kh // 2, kw // 2
+
+    padded = np.pad(img, ((pad_h, pad_h), (pad_w, pad_w)), mode="reflect")
+    # sliding_window_view로 (H, W, kh, kw) 뷰를 생성하고 tensordot으로 고속 계산
+    windows = sliding_window_view(padded, (kh, kw))  # shape: (H, W, kh, kw)
+    out = np.tensordot(windows, k, axes=([2, 3], [0, 1]))
+    return out  # shape: (H, W)
+
+
+def my_edge_filter(img0: np.ndarray, sigma: float = 1.2) -> tuple[np.ndarray, np.ndarray]:
+    """가우시안 스무딩 -> 소벨 그래디언트 -> 4방향 비최대 억제(NMS)를 수행합니다."""
+    g_kernel = make_gaussian_kernel_2d(sigma)
+    smooth = my_image_filter(img0, g_kernel)  # shape: (H, W)
+
+    # 소벨 커널 (합성곱 시 뒤집히므로 표준 차분 방향에 맞게 정의)
+    sobel_x = np.array([[1, 0, -1], [2, 0, -2], [1, 0, -1]], dtype=np.float64)
+    sobel_y = np.array([[1, 2, 1], [0, 0, 0], [-1, -2, -1]], dtype=np.float64)
+
+    ix = my_image_filter(smooth, sobel_x)
+    iy = my_image_filter(smooth, sobel_y)
+
+    mag = np.hypot(ix, iy)  # shape: (H, W)
+    # 각도를 [0, 180)도 범위로 정규화
+    angle = np.rad2deg(np.arctan2(iy, ix)) % 180.0
+
+    # 4방향(0, 45, 90, 135도) 양자화 기반 비최대 억제(NMS)
+    H, W = mag.shape
+    nms = np.zeros_like(mag)
+    for y in range(1, H - 1):
+        for x in range(1, W - 1):
+            a = angle[y, x]
+            m = mag[y, x]
+            if (0.0 <= a < 22.5) or (157.5 <= a < 180.0):
+                n1, n2 = mag[y, x - 1], mag[y, x + 1]
+            elif 22.5 <= a < 67.5:
+                n1, n2 = mag[y - 1, x - 1], mag[y + 1, x + 1]
+            elif 67.5 <= a < 112.5:
+                n1, n2 = mag[y - 1, x], mag[y + 1, x]
+            else:  # 112.5 <= a < 157.5
+                n1, n2 = mag[y - 1, x + 1], mag[y + 1, x - 1]
+
+            if m >= n1 and m >= n2:
+                nms[y, x] = m
+
+    return nms, mag  # 각각 shape: (H, W)
+
+
+def my_hough_transform(
+    img_thresholded: np.ndarray,
+    rho_res: float = 1.0,
+    theta_res: float = np.deg2rad(1.0),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """이진 에지 맵에서 극좌표 허프 누산기 H와 rho/theta 축을 반환합니다."""
+    H_img, W_img = img_thresholded.shape
+    max_rho = np.hypot(H_img, W_img)
+    rho_scale = np.arange(0.0, max_rho + rho_res, rho_res)          # shape: (N_rho,)
+    theta_scale = np.arange(0.0, np.pi, theta_res)                  # shape: (N_theta,)
+
+    ys, xs = np.nonzero(img_thresholded)  # shape: (N_pts,)
+    # ρ = x cosθ + y sinθ, shape: (N_pts, N_theta)
+    rhos = xs[:, None] * np.cos(theta_scale)[None, :] + ys[:, None] * np.sin(theta_scale)[None, :]
+
+    # 양수 ρ 영역만 누산기에 투표 (x, y >= 0이므로 1사분면 직선의 대부분이 ρ >= 0)
+    rho_idx = np.round(rhos / rho_res).astype(np.int64)
+    valid = (rho_idx >= 0) & (rho_idx < len(rho_scale))
+    theta_idx = np.broadcast_to(np.arange(len(theta_scale)), rho_idx.shape)
+
+    H_acc = np.zeros((len(rho_scale), len(theta_scale)), dtype=np.int64)
+    np.add.at(H_acc, (rho_idx[valid], theta_idx[valid]), 1)
+    return H_acc, rho_scale, theta_scale
+
+
+def my_hough_lines(
+    H_acc: np.ndarray,
+    n_lines: int = 4,
+    nms_radius: int = 6,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """허프 누산기에서 2D NMS로 상위 n_lines개의 피크 인덱스와 투표수를 추출합니다."""
+    work = H_acc.copy()
+    rhos_idx = np.zeros(n_lines, dtype=np.int64)
+    thetas_idx = np.zeros(n_lines, dtype=np.int64)
+    votes = np.zeros(n_lines, dtype=np.int64)
+
+    n_rho, n_theta = work.shape
+    for i in range(n_lines):
+        ri, ti = np.unravel_index(np.argmax(work), work.shape)
+        rhos_idx[i] = ri
+        thetas_idx[i] = ti
+        votes[i] = work[ri, ti]
+
+        # 주변 반경 억제 (theta=0과 theta=pi 경계 래핑 고려)
+        r_lo = max(0, ri - nms_radius)
+        r_hi = min(n_rho, ri + nms_radius + 1)
+        for dt in range(-nms_radius, nms_radius + 1):
+            t_col = (ti + dt) % n_theta
+            work[r_lo:r_hi, t_col] = 0
+
+    return rhos_idx, thetas_idx, votes
+
+
+def generate_campus_poster_scene(H: int = 96, W: int = 96, seed: int = 16385) -> np.ndarray:
+    """캠퍼스 벽면 포스터 사각형(y=20..75, x=24..71) + 약한 노이즈 합성 영상을 만듭니다."""
+    rng = np.random.default_rng(seed)
+    img = np.full((H, W), 40.0, dtype=np.float64)
+    img[20:76, 24:72] = 200.0  # 뚜렷한 밝기 대비의 포스터 영역
+    img += rng.normal(0.0, 4.0, size=(H, W))
+    return np.clip(img, 0.0, 255.0)  # shape: (96, 96)
+
+
+if __name__ == "__main__":
+    t0 = time.perf_counter()
+    img = generate_campus_poster_scene()
+
+    # 1) 합성곱 출력 크기 불변량 검증
+    test_k = make_gaussian_kernel_2d(sigma=1.0)
+    filtered = my_image_filter(img, test_k)
+    assert filtered.shape == img.shape, "my_image_filter 출력 크기가 원본과 다릅니다."
+
+    # 2) 에지 검출 및 NMS 세선화 불변량 검증
+    edge_nms, edge_raw = my_edge_filter(img, sigma=1.2)
+    thresh = 0.25 * edge_nms.max()
+    edge_bin = (edge_nms > thresh).astype(np.uint8)
+    raw_bin = (edge_raw > thresh).astype(np.uint8)
+    assert np.count_nonzero(edge_bin) < np.count_nonzero(raw_bin), (
+        "NMS는 원본 그래디언트보다 에지 픽셀 수를 줄여야 합니다."
+    )
+
+    # 3) 허프 변환 및 상위 4개 직선 추출
+    H_acc, rho_scale, theta_scale = my_hough_transform(edge_bin, rho_res=1.0, theta_res=np.deg2rad(1.0))
+    r_idx, t_idx, votes = my_hough_lines(H_acc, n_lines=4, nms_radius=6)
+    elapsed = time.perf_counter() - t0
+
+    print(f"=== PA 1 파이프라인 실행 결과 (소요 시간: {elapsed:.3f}s) ===")
+    print(f"에지 픽셀 수: NMS 전={np.count_nonzero(raw_bin)}, NMS 후={np.count_nonzero(edge_bin)}")
+    detected = []
+    for k in range(4):
+        rho_val = float(rho_scale[r_idx[k]])
+        theta_deg = float(np.rad2deg(theta_scale[t_idx[k]]))
+        detected.append((rho_val, theta_deg))
+        print(f"  Line {k + 1}: rho={rho_val:5.1f} px, theta={theta_deg:5.1f} deg, votes={votes[k]}")
+
+    # 4) 정답 포스터 4변: x=24 (0°), x=71 (0°), y=20 (90°), y=75 (90°) 검증
+    ground_truth = [(24.0, 0.0), (71.0, 0.0), (20.0, 90.0), (75.0, 90.0)]
+    for gt_rho, gt_theta in ground_truth:
+        matched = any(
+            abs(r - gt_rho) <= 2.0 and min(abs(t - gt_theta), 180.0 - abs(t - gt_theta)) <= 3.0
+            for r, t in detected
+        )
+        assert matched, f"정답 직선 (rho={gt_rho}, theta={gt_theta}°) 검출 실패: {detected}"
+
+    print("모든 불변량(assert) 검증을 통과했습니다!")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+----
+=== PA 1 파이프라인 실행 결과 (소요 시간: 0.035s) ===
+에지 픽셀 수: NMS 전=928, NMS 후=206
+  Line 1: rho= 24.0 px, theta=  0.0 deg, votes=56
+  Line 2: rho= 72.0 px, theta=  0.0 deg, votes=56
+  Line 3: rho= 20.0 px, theta= 90.0 deg, votes=48
+  Line 4: rho= 76.0 px, theta= 90.0 deg, votes=48
+모든 불변량(assert) 검증을 통과했습니다!
+----
+* NMS 덕분에 에지 픽셀 수가 ``928개 → 206개``로 약 4.5배 가늘어졌으며, 포스터 둘레 길이(세로 ``56×2`` + 가로 ``48×2`` = ``208``픽셀)와 거의 일치하는 1픽셀 두께 에지가 얻어졌습니다.
+* 검출된 4개 직선의 ``(rho, theta)``가 사각형의 네 변(``x=24, x=71, y=20, y=75``)과 1픽셀 이내로 일치하며, 전체 파이프라인이 CPU에서 0.1초 미만으로 완료됩니다.
+
+=== 흔한 실수와 디버깅 체크리스트
+
+실제 PA 1 과제를 풀 때 가장 자주 마주치는 5가지 버그와 해결책을 미리 점검해 두세요.
+
+[WARNING]
+====
+**디버깅 체크리스트: 결과가 이상할 때 가장 먼저 확인할 5가지**
+
+. **`` ``uint8`` `` 자료형 오버플로우**: 입력 이미지를 `` ``np.float64`` ``로 변환하지 않고 소벨 필터를 적용하면 음수 그래디언트가 ``255`` 부근으로 뒤집혀 온 화면이 하얀 에지로 도배됩니다. 반드시 연산 시작 직전에 ``float64``로 변환하세요.
+. **합성곱과 상관의 혼동**: 가우시안 커널은 대칭이라 뒤집어도 티가 안 나지만, 소벨 커널이나 비대칭 테스트 커널에서는 ``h[::-1, ::-1]``을 빼먹으면 부호가 반대로 나와 자동 채점기(``my_image_filter`` 단위 테스트)에서 실패합니다.
+. **`` ``np.arctan2(iy, ix)`` `` 인수 순서**: ``arctan2``는 항상 ``(y, x)`` 순서입니다. ``(ix, iy)``로 거꾸로 넣으면 ``0°``와 ``90°``가 뒤바뀌어 NMS가 수직 에지를 지워 버리는 치명적 버그가 생깁니다.
+. **누산기 피크 NMS 누락**: `` ``my_hough_lines`` ``에서 단순히 상위 4개 픽셀을 정렬해 뽑으면, 가장 진한 직선 하나 주변의 ``(rho, theta)``, ``(rho+1, theta)``, ``(rho, theta+1)`` 칸이 4개 다 뽑혀 버립니다. 반드시 주변 반경을 0으로 억제해야 서로 다른 직선을 찾습니다.
+. **음수 latexmath:[\rho] 처리**: ``theta``가 ``90° ~ 180°`` 범위(기울기가 양수인 대각선)일 때는 latexmath:[\cos\theta < 0]이므로 latexmath:[\rho = x\cos\theta + y\sin\theta]가 음수가 될 수 있습니다. 대각선이 포함된 일반 영상에서는 ``rho_scale``을 ``[-max_rho, +max_rho]``로 확장하고 ``rho_idx = np.round((rhos - rho_scale[0]) / rho_res)``로 매핑하세요.
+====
+
+=== 심화 확장 실험 (울트라 러닝 드릴)
+
+기본 파이프라인을 통과했다면 아래 세 가지 변형 실험을 직접 코드에 적용해 보며 직관을 한 단계 더 끌어올려 보세요.
+
+. **노이즈 강도와 가우시안 `` ``sigma`` `` 트레이드오프**: ``generate_campus_poster_scene``의 노이즈 표준편차를 ``4.0``에서 ``25.0``으로 높여 보세요. ``sigma=0.8``일 때와 ``sigma=2.0``일 때 에지 픽셀 수와 직선 검출 정확도가 어떻게 달라지는지 비교해 보세요.
+. **기울어진 복도 직선 추가 및 음수 latexmath:[\rho] 지원**: 합성 영상에 대각선 복도 경계를 추가하고, ``my_hough_transform``의 ``rho_scale``을 ``[-max_rho, +max_rho]``로 확장해 대각선까지 5개 직선을 모두 검출하도록 수정해 보세요.
+. **원 허프 변환(Circle Hough Transform) 미니 도전**: 반지름 ``r = 18``인 밝은 원(캠퍼스 시계탑)을 합성 영상에 추가한 뒤, 에지 픽셀에서 반지름 ``r``인 원 위의 픽셀들에 투표하는 2D 누산기를 작성해 원의 중심 ``(a, b)``를 찾아보세요.

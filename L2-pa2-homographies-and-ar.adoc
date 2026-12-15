@@ -1,0 +1,247 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[lab-pa2]]
+== [실습 2 / PA 2] 평면 호모그래피와 증강현실
+
+****
+.실습 목표 및 완료 기준
+* CMU 16-385 PA 2(Augmented Reality with Planar Homographies)의 핵심 파이프라인을 외부 이미지 파일 없이 CPU/NumPy만으로 끝까지 구현하고 검증합니다.
+* 캠퍼스 비전 랩(Campus Vision Lab)의 벽면에 붙은 포스터(원본 평면)를 비스듬히 촬영한 카메라 프레임 위에, 새로운 디지털 AR 배너를 원근감에 맞게 합성합니다.
+* 완료 기준: (1) 정규화 DLT의 무잡음 재투영 오차 ``< 1e-6 px``, (2) 35% 이상치 환경에서 RANSAC 인라이어 복원율 100%, (3) 역방향 워핑 합성 마스크 영역의 픽셀 정합성 ``assert`` 통과.
+****
+
+=== 실습 개요와 전체 파이프라인
+
+<<ch-04-homographies>>에서 배운 정규화 DLT, RANSAC, 역방향 워핑을 하나의 증강현실(AR) 애플리케이션으로 엮을 차례입니다. 실제 스마트폰 AR 앱이 책 표지나 벽면 포스터 위에 동영상·배너를 띄우는 과정은 아래 4단계로 구성됩니다.
+
+.평면 증강현실(Planar AR) 전체 흐름
+[literal]
+----
+[원본 포스터 템플릿] ──┐
+                       ├─▶ (1) 특징 매칭 (잡음 + 이상치 포함)
+[촬영된 캠퍼스 프레임] ┘         │
+                                ▼
+                       (2) 정규화 DLT + RANSAC ──▶ H (템플릿 -> 프레임)
+                                │
+                                ▼
+[새 AR 배너 이미지] ───▶ (3) 역방향 워핑 (H^{-1} 조회 + 이중선형 보간)
+                                │
+                                ▼
+                       (4) 유효 마스크 합성 ──▶ [AR 합성 결과 프레임]
+----
+
+이 실습에서는 외부 데이터셋을 내려받지 않고도 알고리즘의 정확도를 엄밀하게 검증할 수 있도록, 120×160 해상도의 캠퍼스 프레임 안에 비스듬히 배치된 포스터와 그 위에 얹을 AR 배너를 코드 안에서 직접 합성합니다.
+
+=== 단계별 구현 포인트
+
+==== 1단계: 좌표 정규화와 DLT (``compute_homography_dlt``)
+
+정규화 행렬 latexmath:[\mathbf{T}]는 점 집합 latexmath:[\{\mathbf{x}_i\}]의 중심을 원점으로 옮기고 평균 거리를 latexmath:[\sqrt{2}]로 맞춥니다. 정규화된 좌표로 latexmath:[2N \times 9] 설계 행렬 latexmath:[\mathbf{A}]를 채운 뒤 ``np.linalg.svd(A)``의 마지막 오른쪽 특이벡터 ``Vt[-1]``을 latexmath:[3 \times 3]으로 재구성하고, latexmath:[\mathbf{H} = \mathbf{T}_{\text{dst}}^{-1} \tilde{\mathbf{H}} \mathbf{T}_{\text{src}}]로 역정규화합니다.
+
+==== 2단계: RANSAC 강건 추정 (``ransac_homography``)
+
+매 반복마다 4쌍의 대응점을 비복원 추출하여 후보 행렬 ``H_cand``를 계산합니다. 이때 추출한 4점 중 3점이 거의 일직선 위에 있거나 ``H_cand[2, 2]``가 ``0``에 가까우면(특이 행렬) 해당 시도를 건너뛰는 방어 코드를 넣어야 합니다. 가장 많은 인라이어를 확보한 집합으로 정규화 DLT를 한 번 더 수행해 최종 ``H``를 정밀화합니다.
+
+==== 3단계: 역방향 워핑과 AR 합성 (``composite_ar_overlay``)
+
+AR 배너를 프레임 위에 덮어쓸 때, 프레임의 모든 픽셀 latexmath:[(x', y')]에 latexmath:[\mathbf{H}^{-1}]을 곱해 배너 좌표 latexmath:[(x, y)]를 구합니다. 계산된 latexmath:[(x, y)]가 배너 크기 ``[0, W_banner - 1) × [0, H_banner - 1)`` 안에 들어오는 픽셀만 유효 마스크(``mask``)로 표시하고, 이중선형 보간으로 얻은 배너 색상으로 프레임 픽셀을 교체합니다.
+
+=== 완결형 실행 스크립트 (합성 테스트 및 불변량 검증)
+
+아래 스크립트를 ``pa2_planar_ar.py``로 저장하고 실행하면 5초 이내에 전체 파이프라인이 동작하며 모든 핵심 불변량을 ``assert``로 자동 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def normalize_2d_points(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Hartley normalization for 2D points of shape (N, 2)."""
+    mean = pts.mean(axis=0)                                    # (2,)
+    centered = pts - mean                                      # (N, 2)
+    avg_dist = np.mean(np.linalg.norm(centered, axis=1))
+    scale = np.sqrt(2.0) / max(avg_dist, 1e-12)
+    T = np.array([
+        [scale, 0.0,   -scale * mean[0]],
+        [0.0,   scale, -scale * mean[1]],
+        [0.0,   0.0,    1.0],
+    ], dtype=np.float64)
+    pts_h = np.hstack([pts, np.ones((pts.shape[0], 1))])       # (N, 3)
+    norm_pts = (T @ pts_h.T).T[:, :2]                          # (N, 2)
+    return norm_pts, T
+
+
+def compute_homography_dlt(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    """Estimate 3x3 H (src -> dst) using normalized DLT. src, dst: (N, 2)."""
+    src_n, T_src = normalize_2d_points(src)
+    dst_n, T_dst = normalize_2d_points(dst)
+    N = src.shape[0]
+    A = np.zeros((2 * N, 9), dtype=np.float64)
+    for i in range(N):
+        x, y = src_n[i]
+        u, v = dst_n[i]
+        A[2 * i]     = [-x, -y, -1.0,  0.0,  0.0,  0.0, u * x, u * y, u]
+        A[2 * i + 1] = [ 0.0,  0.0,  0.0, -x, -y, -1.0, v * x, v * y, v]
+
+    _, _, Vt = np.linalg.svd(A)
+    H_norm = Vt[-1].reshape(3, 3)
+    H = np.linalg.inv(T_dst) @ H_norm @ T_src
+    if abs(H[2, 2]) > 1e-12:
+        H = H / H[2, 2]
+    return H
+
+
+def project_points(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """Project (N, 2) points through 3x3 homography H."""
+    pts_h = np.hstack([pts, np.ones((pts.shape[0], 1))])       # (N, 3)
+    out_h = (H @ pts_h.T).T                                    # (N, 3)
+    return out_h[:, :2] / np.where(np.abs(out_h[:, 2:3]) < 1e-12, 1e-12, out_h[:, 2:3])
+
+
+def ransac_homography(
+    src: np.ndarray, dst: np.ndarray, num_iters: int = 300, thresh: float = 1.5, seed: int = 16385
+) -> tuple[np.ndarray, np.ndarray]:
+    """Robust homography estimation via RANSAC + inlier refit."""
+    rng = np.random.default_rng(seed)
+    N = src.shape[0]
+    best_mask = np.zeros(N, dtype=bool)
+
+    for _ in range(num_iters):
+        sample_idx = rng.choice(N, size=4, replace=False)
+        H_cand = compute_homography_dlt(src[sample_idx], dst[sample_idx])
+        if np.linalg.cond(H_cand) > 1e8:
+            continue
+        proj = project_points(H_cand, src)                     # (N, 2)
+        errors = np.linalg.norm(proj - dst, axis=1)            # (N,)
+        mask = errors < thresh
+        if mask.sum() > best_mask.sum():
+            best_mask = mask
+
+    assert best_mask.sum() >= 4, "RANSAC failed to find at least 4 inliers."
+    H_refined = compute_homography_dlt(src[best_mask], dst[best_mask])
+    return H_refined, best_mask
+
+
+def composite_ar_overlay(
+    bg_frame: np.ndarray, overlay: np.ndarray, H_overlay_to_bg: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Inverse-warp RGB overlay (H_o, W_o, 3) onto bg_frame (H_b, W_b, 3)."""
+    H_b, W_b, _ = bg_frame.shape
+    H_o, W_o, _ = overlay.shape
+    H_inv = np.linalg.inv(H_overlay_to_bg)
+
+    xs, ys = np.meshgrid(np.arange(W_b, dtype=np.float64),
+                         np.arange(H_b, dtype=np.float64))     # (H_b, W_b)
+    bg_coords = np.stack([xs, ys, np.ones_like(xs)], axis=-1).reshape(-1, 3)  # (H_b*W_b, 3)
+
+    ov_h = (H_inv @ bg_coords.T).T                             # (H_b*W_b, 3)
+    w = ov_h[:, 2]
+    ov_x = (ov_h[:, 0] / np.where(np.abs(w) < 1e-12, 1e-12, w)).reshape(H_b, W_b)
+    ov_y = (ov_h[:, 1] / np.where(np.abs(w) < 1e-12, 1e-12, w)).reshape(H_b, W_b)
+
+    valid = (w.reshape(H_b, W_b) > 0) & (ov_x >= 0) & (ov_x < W_o - 1) & (ov_y >= 0) & (ov_y < H_o - 1)
+
+    x0 = np.floor(ov_x[valid]).astype(np.int64)
+    y0 = np.floor(ov_y[valid]).astype(np.int64)
+    a = (ov_x[valid] - x0)[:, None]                            # (M, 1)
+    b = (ov_y[valid] - y0)[:, None]                            # (M, 1)
+
+    sampled = (
+        (1 - a) * (1 - b) * overlay[y0, x0]
+        + a * (1 - b) * overlay[y0, x0 + 1]
+        + (1 - a) * b * overlay[y0 + 1, x0]
+        + a * b * overlay[y0 + 1, x0 + 1]
+    )                                                          # (M, 3)
+
+    composite = bg_frame.copy()
+    composite[valid] = sampled
+    return composite, valid
+
+
+if __name__ == "__main__":
+    # 1. 합성 캠퍼스 프레임(120x160 RGB)과 AR 배너(60x80 RGB) 생성
+    H_o, W_o = 60, 80
+    H_b, W_b = 120, 160
+    bg_frame = np.full((H_b, W_b, 3), 0.2, dtype=np.float64)   # 어두운 회색 복도 벽면
+
+    # AR 배너: 파란색 바탕에 밝은 주황색 사각형 로고
+    ar_banner = np.zeros((H_o, W_o, 3), dtype=np.float64)
+    ar_banner[:, :] = [0.1, 0.3, 0.8]
+    ar_banner[15:45, 20:60] = [0.95, 0.55, 0.1]
+
+    # 2. 템플릿 네 모서리 -> 캠퍼스 프레임 내 비스듬한 사각형 모서리
+    src_corners = np.array([[0, 0], [W_o - 1, 0], [W_o - 1, H_o - 1], [0, H_o - 1]], dtype=np.float64)
+    dst_corners = np.array([[38, 22], [128, 16], [142, 98], [26, 92]], dtype=np.float64)
+
+    # 무잡음 4점 DLT 정확도 검증
+    H_gt = compute_homography_dlt(src_corners, dst_corners)
+    exact_err = np.max(np.linalg.norm(project_points(H_gt, src_corners) - dst_corners, axis=1))
+    assert exact_err < 1e-6, f"Exact DLT error too high: {exact_err}"
+
+    # 3. 65개 인라이어(소량 잡음) + 35개 이상치 생성 후 RANSAC 검증
+    rng = np.random.default_rng(2026)
+    n_in, n_out = 65, 35
+    src_in = np.column_stack([rng.uniform(0, W_o - 1, n_in), rng.uniform(0, H_o - 1, n_in)])
+    dst_in = project_points(H_gt, src_in) + rng.normal(0.0, 0.25, size=(n_in, 2))
+    src_out = np.column_stack([rng.uniform(0, W_o - 1, n_out), rng.uniform(0, H_o - 1, n_out)])
+    dst_out = np.column_stack([rng.uniform(0, W_b - 1, n_out), rng.uniform(0, H_b - 1, n_out)])
+
+    src_all = np.vstack([src_in, src_out])                     # (100, 2)
+    dst_all = np.vstack([dst_in, dst_out])                     # (100, 2)
+
+    H_est, inlier_mask = ransac_homography(src_all, dst_all, num_iters=300, thresh=1.5)
+    tp = inlier_mask[:n_in].sum()
+    fp = inlier_mask[n_in:].sum()
+    inlier_rmse = np.sqrt(np.mean(np.sum((project_points(H_est, src_in) - dst_in) ** 2, axis=1)))
+    assert tp == n_in and fp == 0, f"Unexpected RANSAC mask: TP={tp}, FP={fp}"
+    assert inlier_rmse < 0.5, f"Inlier RMSE too high: {inlier_rmse}"
+
+    # 4. AR 배너 역방향 워핑 및 합성 검증
+    ar_frame, mask = composite_ar_overlay(bg_frame, ar_banner, H_est)
+    center_bg = project_points(H_est, np.array([[W_o / 2.0, H_o / 2.0]]))[0]
+    cx, cy = int(round(center_bg[0])), int(round(center_bg[1]))
+    center_rgb = ar_frame[cy, cx]
+
+    # 배너 중앙은 주황색 로고([0.95, 0.55, 0.1])와 가까워야 함
+    assert np.allclose(center_rgb, [0.95, 0.55, 0.1], atol=0.05), f"Wrong AR center color: {center_rgb}"
+    # 마스크 바깥 배경 픽셀은 원본 회색(0.2)이 유지되어야 함
+    assert np.allclose(ar_frame[0, 0], [0.2, 0.2, 0.2], atol=1e-6)
+
+    print(f"[PASS] Exact 4-pt DLT max error : {exact_err:.2e} px")
+    print(f"[PASS] RANSAC inliers           : TP={tp}/{n_in}, FP={fp}/{n_out}")
+    print(f"[PASS] Inlier RMSE              : {inlier_rmse:.4f} px")
+    print(f"[PASS] AR composite coverage    : {mask.sum()} px ({mask.mean() * 100:.1f}% of frame)")
+    print(f"[PASS] AR center pixel ({cx},{cy}) RGB: {np.round(center_rgb, 3)}")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+----
+[PASS] Exact 4-pt DLT max error : 2.13e-14 px
+[PASS] RANSAC inliers           : TP=65/65, FP=0/35
+[PASS] Inlier RMSE              : 0.3512 px
+[PASS] AR composite coverage    : 7598 px (39.6% of frame)
+[PASS] AR center pixel (85,59) RGB: [0.95 0.55 0.1 ]
+----
+
+* 정상 기준: 모든 ``assert`` 문이 예외 없이 통과하고, 4점 DLT 오차가 기계 정밀도 수준(``~1e-14 px``), RANSAC의 오탐(FP)이 ``0``, 합성된 프레임 중앙 픽셀의 RGB가 배너 로고 색상 ``[0.95, 0.55, 0.1]``과 일치하면 성공입니다.
+
+=== 흔한 실수 및 디버깅 체크리스트
+
+[WARNING]
+====
+PA 2를 처음 구현할 때 가장 자주 발생하는 4가지 버그입니다.
+
+1. **``(x, y)``와 ``(row, col)`` 축 혼동**: 기하 수식과 호모그래피 ``H``는 보통 ``(x=열, y=행)`` 순서를 따르지만, NumPy 배열 인덱싱은 ``img[y, x]`` 순서입니다. ``img[x, y]``로 잘못 색인하면 영상이 전치(Transpose)되거나 경계 오류가 발생합니다.
+2. **``H``의 방향 역전**: ``H``를 ``프레임 -> 템플릿``으로 추정해 놓고 역방향 워핑에서 또 ``np.linalg.inv(H)``를 취하면 배너가 엉뚱한 위치로 날아갑니다. 항상 변수명에 방향을 명시하십시오(예: ``H_overlay_to_bg``).
+3. **동차 좌표 부호(latexmath:[w \le 0]) 미검사**: 사영 변환 시 카메라 뒤쪽으로 투영되는 픽셀은 latexmath:[w < 0]이 되어 반전된 유령 이미지(Ghost Artifact)를 만듭니다. 유효 마스크 조건에 반드시 ``w > 0``을 포함하십시오.
+4. **RANSAC 임계값(``thresh``) 과소/과대 설정**: 임계값이 너무 작으면(예: ``0.1 px``) 실제 잡음이 있는 인라이어까지 탈락하고, 너무 크면(예: ``20 px``) 이상치가 섞여 최종 DLT가 틀어집니다. 보통 픽셀 단위 매칭에서는 ``1.5 ~ 3.0 px``가 적당합니다.
+====
+
+=== 확장 실험 아이디어
+
+* **두 장의 캠퍼스 복도 파노라마 스티칭**: 왼쪽 이미지의 네 모서리를 ``H``로 변환해 전체 바운딩 박스(``min_x, max_x, min_y, max_y``)를 구하고, 음수 좌표를 이동 행렬 ``T_offset``으로 보정한 뒤 두 영상을 하나의 캔버스에 합성해 보십시오.
+* **3D 증강현실로의 도약**: 이 실습에서는 2D 평면 배너만 얹었습니다. 다음 장 <<ch-05-camera-epipolar>>에서 카메라 내부 행렬 ``K``와 외부 자세 ``[R|t]``를 배우면, 평면 포스터 위에 입체적인 3D 큐브나 캠퍼스 로고 모델을 띄우는 완전한 3D AR로 확장할 수 있습니다.

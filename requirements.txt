@@ -1,0 +1,11 @@
+# Core scientific Python dependencies (CPU-only, sufficient for PA 0 - PA 6 drills & Campus Vision Lab)
+numpy>=1.24.0
+scipy>=1.11.0
+matplotlib>=3.8.0
+pillow>=10.0.0
+
+# Optional dependencies for extended exercises (PA 2/6 OpenCV comparison & PA 5 / Ch 9 PyTorch CNNs)
+# Uncomment or install separately when running optional OpenCV / PyTorch deep learning sections:
+# opencv-python>=4.8.0
+# torch>=2.1.0
+# torchvision>=0.16.0

@@ -1,0 +1,567 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-08-neural-nets]]
+== 신경망과 역전파
+
+****
+.이 장의 학습 목표
+* <<ch-07-bow-classification>>의 수작업 특징(Bag of Words)과 달리, **신경망(Neural Network)**이 데이터로부터 특징과 분류기를 동시에 학습하는 원리를 이해합니다.
+* **퍼셉트론(Perceptron)**에서 **다층 퍼셉트론(MLP)**으로 확장할 때 비선형 **활성화 함수(Activation Function)**가 필수인 이유를 작은 숫자 손계산으로 확인합니다.
+* 다중 클래스 분류의 표준 조합인 **Softmax**와 **교차 엔트로피 손실(Cross-Entropy Loss)**의 수치 안정화 기법과 미분 공식을 유도합니다.
+* **계산 그래프(Computation Graph)**와 **연쇄 법칙(Chain Rule)**을 이용해 **역전파(Backpropagation)**를 행렬 형태로 구현하고, **수치 그래디언트 검증(Numerical Gradient Check)**으로 오차를 확인합니다.
+* **미니배치 확률적 경사 하강법(Mini-batch SGD)**, **모멘텀(Momentum)**, 그리고 **Xavier/He 가중치 초기화**를 적용해 신경망을 안정적으로 학습시킵니다.
+****
+
+이전 장(<<ch-07-bow-classification>>, <<lab-pa4>>)에서 우리 **캠퍼스 비전 랩(Campus Vision Lab)**은 필터 뱅크와 Bag of Words(BoW) 특징을 이용해 복도, 강의실, 도서관 장면을 분류했습니다. 이 방식은 사람이 "어떤 시각 패턴이 중요할지" 미리 설계해야 한다는 한계가 있습니다.
+
+이제 캠퍼스 건물 벽면의 안내 표지판과 강의실 문패 문자(``A``, ``B``, ``C``, ``0``~``9``)를 자동으로 판독해 보겠습니다. 글꼴, 조명, 미세한 기울기가 제각각인 문자 영상에서는 사람이 일일이 필터를 설계하기보다, **특징 추출기 자체를 데이터로부터 끝단 간(End-to-End)으로 학습**하는 모델이 훨씬 강력합니다. 이 장에서는 CMU 16-385 15강(Neural Networks)의 핵심인 퍼셉트론, MLP, Softmax 손실, 역전파, 그리고 경사 하강법 최적화를 차근차근 완성합니다.
+
+
+=== 수작업 특징에서 표현 학습으로: 퍼셉트론과 다층 퍼셉트론(MLP)
+
+==== 일상 비유: 동아리 신입 부원 심사위원회
+
+신경망의 가장 작은 단위인 **퍼셉트론(Perceptron)**을 동아리 신입 부원 심사에 비유해 보겠습니다. 지원자의 능력치(입력 벡터 latexmath:[\mathbf{x}])가 여러 항목으로 주어졌을 때, 한 명의 심사위원(뉴런)은 항목마다 중요도(가중치 latexmath:[\mathbf{w}])를 곱해 합산하고 기본 가산점(편향 latexmath:[b])을 더합니다. 합계가 기준선을 넘으면 합격(활성화), 넘지 못하면 불합격(비활성화) 판정을 내립니다.
+
+하지만 심사위원 한 명(선형 분류기 하나)은 직선 하나로만 합격자와 불합격자를 가를 수 있습니다. 예를 들어 "프로그래밍과 디자인 중 **딱 하나만** 잘하는 사람(XOR 패턴)"을 뽑으려면 직선 하나로는 절대 나눌 수 없습니다. 이때 1차 심사위원 여러 명(은닉층, Hidden Layer)이 각기 다른 관점으로 점수를 매기고, 2차 최종 심사위원(출력층, Output Layer)이 1차 결과를 종합하면 복잡한 비선형 경계도 깔끔하게 가를 수 있습니다. 이것이 바로 **다층 퍼셉트론(Multi-Layer Perceptron, MLP)**입니다.
+
+==== 퍼셉트론과 2층 MLP 수식
+
+입력 벡터를 latexmath:[\mathbf{x} \in \mathbb{R}^{D}], 은닉층 뉴런 수를 latexmath:[H], 출력 클래스 수를 latexmath:[C]라 할 때, 2층 MLP의 순전파(Forward Pass)는 다음과 같이 정의합니다.
+
+[stem]
+++++
+\mathbf{z}^{(1)} = \mathbf{W}^{(1)}\mathbf{x} + \mathbf{b}^{(1)}, \quad \mathbf{h} = \sigma\!\left(\mathbf{z}^{(1)}\right)
+++++
+
+[stem]
+++++
+\mathbf{z}^{(2)} = \mathbf{W}^{(2)}\mathbf{h} + \mathbf{b}^{(2)}, \quad \hat{\mathbf{y}} = \mathrm{softmax}\!\left(\mathbf{z}^{(2)}\right)
+++++
+
+여기서 각 기호의 차원은 latexmath:[\mathbf{W}^{(1)} \in \mathbb{R}^{H \times D}], latexmath:[\mathbf{b}^{(1)} \in \mathbb{R}^{H}], latexmath:[\mathbf{W}^{(2)} \in \mathbb{R}^{C \times H}], latexmath:[\mathbf{b}^{(2)} \in \mathbb{R}^{C}]입니다. 실제 배치(Batch) 크기 latexmath:[N]의 행렬 입력 latexmath:[\mathbf{X} \in \mathbb{R}^{N \times D}]를 다룰 때는 전치 형태인 ``X @ W1 + b1``(여기서 ``W1``은 latexmath:[D \times H])을 쓰는 것이 NumPy와 PyTorch의 표준 관례입니다.
+
+.개념 흐름 도식: 2층 MLP 순전파 구조
+[literal]
+....
+입력층 (D)             은닉층 (H)                  출력층 (C)
+[ x_1 ] --\         /--> [ z1_1 -> ReLU -> h_1 ] --\         /--> [ z2_1 ] --> Softmax --> p_1
+           > (W1,b1)                                > (W2,b2)
+[ x_2 ] --/         \--> [ z1_2 -> ReLU -> h_2 ] --/         \--> [ z2_2 ] --> Softmax --> p_2
+....
+
+==== 왜 비선형 활성화 함수가 필수인가?
+
+만약 은닉층에 비선형 활성화 함수 latexmath:[\sigma(\cdot)] 없이 선형 변환만 두 번 겹치면 어떻게 될까요?
+
+[stem]
+++++
+\mathbf{W}^{(2)}\!\left(\mathbf{W}^{(1)}\mathbf{x} + \mathbf{b}^{(1)}\right) + \mathbf{b}^{(2)}
+= \left(\mathbf{W}^{(2)}\mathbf{W}^{(1)}\right)\mathbf{x} + \left(\mathbf{W}^{(2)}\mathbf{b}^{(1)} + \mathbf{b}^{(2)}\right)
+= \mathbf{W}_{\text{eff}}\mathbf{x} + \mathbf{b}_{\text{eff}}
+++++
+
+아무리 층을 깊게 쌓아도 결국 **단일 선형 변환**과 수학적으로 완전히 동일해집니다. 따라서 비선형 활성화 함수는 신경망이 곡선 결정 경계와 계층적 특징을 학습할 수 있게 만드는 핵심 장치입니다.
+
+[cols="1,2,1,2", options="header"]
+|===
+|활성화 함수 |수식 |출력 범위 |특징 및 주의점
+
+|Sigmoid
+|latexmath:[\sigma(z) = \frac{1}{1 + e^{-z}}]
+|latexmath:[(0, 1)]
+|확률 해석이 직관적이나, latexmath:[\lvert z \rvert]가 크면 기울기가 0에 수렴(기울기 소실, Vanishing Gradient)
+
+|Tanh
+|latexmath:[\tanh(z) = \frac{e^z - e^{-z}}{e^z + e^{-z}}]
+|latexmath:[(-1, 1)]
+|출력이 0 중심(Zero-centered)이라 Sigmoid보다 수렴이 빠르나, 여전히 양 끝 포화 존재
+
+|ReLU
+|latexmath:[\mathrm{ReLU}(z) = \max(0, z)]
+|latexmath:[[0, \infty)]
+|양수 영역 기울기가 1로 일정하고 계산이 매우 빠름. 단, 음수에서 죽는 뉴런(Dead ReLU) 주의
+
+|Leaky ReLU
+|latexmath:[\max(\alpha z, z)\; (\alpha \approx 0.01)]
+|latexmath:[(-\infty, \infty)]
+|음수 영역에도 작은 기울기 latexmath:[\alpha]를 남겨 Dead ReLU 문제를 완화
+|===
+
+==== 작은 숫자 손계산: 2-2-2 MLP 순전파
+
+캠퍼스 표지판 패치에서 추출한 2차원 입력 latexmath:[\mathbf{x} = [1.0,\; -0.5\]^{\top}]가 들어왔을 때, 은닉층 2개(ReLU), 출력층 2개(클래스 0: 표지판, 클래스 1: 배경)인 작은 MLP의 순전파를 직접 계산해 봅시다.
+
+가중치와 편향이 다음과 같다고 가정합니다.
+
+[stem]
+++++
+\mathbf{W}^{(1)} = \begin{bmatrix} 1.0 & -2.0 \\ -1.0 & 1.0 \end{bmatrix}, \quad
+\mathbf{b}^{(1)} = \begin{bmatrix} 0.0 \\ 0.5 \end{bmatrix}, \quad
+\mathbf{W}^{(2)} = \begin{bmatrix} 0.6 & 0.4 \\ 0.1 & -0.5 \end{bmatrix}, \quad
+\mathbf{b}^{(2)} = \begin{bmatrix} 0.0 \\ 0.0 \end{bmatrix}
+++++
+
+* **1단계(은닉층 선형 변환)**:
++
+[stem]
+++++
+z^{(1)}_1 = 1.0(1.0) + (-2.0)(-0.5) + 0.0 = 2.0
+++++
++
+[stem]
+++++
+z^{(1)}_2 = (-1.0)(1.0) + 1.0(-0.5) + 0.5 = -1.0
+++++
+
+* **2단계(ReLU 활성화)**:
++
+[stem]
+++++
+\mathbf{h} = \mathrm{ReLU}(\mathbf{z}^{(1)}) = \begin{bmatrix} \max(0, 2.0) \\ \max(0, -1.0) \end{bmatrix} = \begin{bmatrix} 2.0 \\ 0.0 \end{bmatrix}
+++++
+
+* **3단계(출력층 로짓 계산)**:
++
+[stem]
+++++
+z^{(2)}_1 = 0.6(2.0) + 0.4(0.0) = 1.2, \qquad
+z^{(2)}_2 = 0.1(2.0) + (-0.5)(0.0) = 0.2
+++++
+
+출력 로짓(Logit)은 latexmath:[\mathbf{z}^{(2)} = [1.2,\; 0.2\]^{\top}]입니다. 클래스 0의 점수가 클래스 1보다 1.0만큼 더 높습니다. 이제 이 점수를 확률로 바꾸고 오차를 측정해 보겠습니다.
+
+
+=== Softmax와 교차 엔트로피 손실(Cross-Entropy Loss)
+
+==== 일상 비유: 점수를 확률표로 바꾸고 오답에 벌점 매기기
+
+출력층에서 나온 로짓 latexmath:[\mathbf{z}^{(2)} = [1.2,\; 0.2\]^{\top}]는 음수일 수도 있고 합이 1이 아닙니다. **Softmax**는 각 점수에 지수 함수를 취해 모두 양수로 만든 뒤, 전체 합으로 나누어 "합이 100%인 확률표"로 변환합니다.
+
+[stem]
+++++
+p_k = \mathrm{softmax}(\mathbf{z})_k = \frac{e^{z_k}}{\sum_{j=1}^{C} e^{z_j}}
+++++
+
+그다음 정답 클래스가 latexmath:[y \in \{1, \dots, C\}]일 때, 모델이 정답 클래스에 부여한 확률 latexmath:[p_y]에 음의 로그를 취해 **교차 엔트로피 손실(Cross-Entropy Loss)**을 계산합니다.
+
+[stem]
+++++
+L = -\log(p_y) = -\sum_{k=1}^{C} y_k \log(p_k)
+++++
+
+정답 확률 latexmath:[p_y = 1.0]이면 손실 latexmath:[L = -\log(1) = 0]으로 완벽하고, latexmath:[p_y = 0.01]처럼 자신 있게 틀리면 latexmath:[L = -\log(0.01) \approx 4.605]로 큰 벌점을 받습니다.
+
+==== 작은 숫자 손계산: Softmax, 손실, 그리고 놀라운 미분 결과
+
+앞선 예제의 로짓 latexmath:[\mathbf{z}^{(2)} = [1.2,\; 0.2\]^{\top}]와 정답 원-핫 벡터 latexmath:[\mathbf{y} = [1,\; 0\]^{\top}]로 계산해 봅시다. 수치 안정성을 위해 최댓값 latexmath:[m = 1.2]를 먼저 빼면 latexmath:[\tilde{\mathbf{z}} = [0.0,\; -1.0\]^{\top}]입니다.
+
+[stem]
+++++
+p_1 = \frac{e^{0.0}}{e^{0.0} + e^{-1.0}} = \frac{1}{1 + 0.3679} \approx 0.7311, \qquad
+p_2 = \frac{e^{-1.0}}{1 + 0.3679} \approx 0.2689
+++++
+
+[stem]
+++++
+L = -\log(0.7311) \approx 0.3133
+++++
+
+이제 손실 latexmath:[L]을 출력 로짓 latexmath:[\mathbf{z}^{(2)}]에 대해 미분하면 놀랍도록 간결한 식이 나옵니다.
+
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{z}^{(2)}} = \mathbf{p} - \mathbf{y}
+++++
+
+숫자를 대입하면 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{z}^{(2)}} =
+\begin{bmatrix} 0.7311 - 1 \\ 0.2689 - 0 \end{bmatrix}
+= \begin{bmatrix} -0.2689 \\ +0.2689 \end{bmatrix}
+++++
+
+해석해 보면 직관적입니다. 정답 클래스(1번)의 기울기가 음수(latexmath:[-0.2689])이므로 경사 하강법(기울기의 반대 방향 이동)을 적용하면 latexmath:[z^{(2)}_1]은 커지고, 오답 클래스(2번)의 latexmath:[z^{(2)}_2]는 작아집니다.
+
+[WARNING]
+====
+**실무 함정: ``exp`` 오버플로우와 ``log(0)`` NaN 폭발** +
+로짓 값이 1,000만 되어도 64비트 부동소수점에서 ``np.exp(1000)``은 ``inf``가 되고, ``inf / inf``는 ``NaN``으로 망가집니다. 반드시 ``z_shift = z - np.max(z, axis=1, keepdims=True)``를 먼저 뺀 뒤 ``np.exp``를 계산하십시오. 또한 ``np.log(probs)``를 호출할 때는 ``np.clip(probs, 1e-12, 1.0)``으로 하한을 두어 ``log(0)``을 방지해야 합니다.
+====
+
+
+=== 연쇄 법칙과 역전파(Backpropagation)
+
+==== 일상 비유: 릴레이 배달의 책임 분배
+
+캠퍼스 중앙도서관에서 공학관까지 3명의 주자가 이어달리기로 실험 장비를 배달했는데, 목표 시간보다 10초 늦었다고 가정합시다. 누가 얼마나 속도를 높여야 할까요? 도착 지점(손실 latexmath:[L])에서 출발해 3번 주자 -> 2번 주자 -> 1번 주자 순서로 거꾸로 돌아가며 "내가 1초 빨라지면 전체 도착 시간이 몇 초 줄어드는가?"를 곱해 나가는 과정이 바로 **연쇄 법칙(Chain Rule)**이자 **역전파(Backpropagation)**입니다.
+
+.개념 흐름 도식: 2층 MLP 계산 그래프의 순전파(위)와 역전파(아래)
+[literal]
+....
+순전파 (Forward):   x ---> [ z1 = W1 x + b1 ] ---> [ h = ReLU(z1) ] ---> [ z2 = W2 h + b2 ] ---> [ L = CE(Softmax(z2), y) ]
+
+역전파 (Backward):  dW1 <-- [ dL/dz1 ] <---------- [ dL/dh ] <---------- [ dL/dz2 = p - y ] <--- [ dL/dL = 1 ]
+....
+
+==== 2층 MLP 역전파 행렬 공식
+
+배치 크기 latexmath:[N]의 행렬 연산(``Z1 = X @ W1 + b1``, ``H = ReLU(Z1)``, ``Z2 = H @ W2 + b2``)에서 평균 교차 엔트로피 손실 latexmath:[L = \frac{1}{N}\sum_{i=1}^{N} L_i]에 대한 모든 파라미터 기울기는 다음과 같습니다.
+
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{Z}^{(2)}} = \frac{1}{N}(\mathbf{P} - \mathbf{Y})
+++++
+
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{W}^{(2)}} = \mathbf{H}^{\top} \frac{\partial L}{\partial \mathbf{Z}^{(2)}}, \qquad
+\frac{\partial L}{\partial \mathbf{b}^{(2)}} = \sum_{i=1}^{N} \left(\frac{\partial L}{\partial \mathbf{Z}^{(2)}}\right)_i
+++++
+
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{H}} = \frac{\partial L}{\partial \mathbf{Z}^{(2)}} \left(\mathbf{W}^{(2)}\right)^{\top}, \qquad
+\frac{\partial L}{\partial \mathbf{Z}^{(1)}} = \frac{\partial L}{\partial \mathbf{H}} \odot \mathbb{I}\!\left(\mathbf{Z}^{(1)} > 0\right)
+++++
+
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{W}^{(1)}} = \mathbf{X}^{\top} \frac{\partial L}{\partial \mathbf{Z}^{(1)}}, \qquad
+\frac{\partial L}{\partial \mathbf{b}^{(1)}} = \sum_{i=1}^{N} \left(\frac{\partial L}{\partial \mathbf{Z}^{(1)}}\right)_i
+++++
+
+여기서 latexmath:[\odot]은 원소별 곱(Hadamard Product)이며, latexmath:[\mathbb{I}(\mathbf{Z}^{(1)} > 0)]은 양수 위치만 1이고 나머지는 0인 ReLU 미분 마스크입니다.
+
+==== 작은 숫자 손계산: 2-2-2 MLP 역전파
+
+앞선 단일 샘플(latexmath:[N=1]) 예제에서 latexmath:[\frac{\partial L}{\partial \mathbf{z}^{(2)}} = [-0.2689,\; +0.2689\]^{\top}], latexmath:[\mathbf{h} = [2.0,\; 0.0\]^{\top}]였습니다.
+
+* **출력층 가중치 기울기**:
++
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{W}^{(2)}} = \frac{\partial L}{\partial \mathbf{z}^{(2)}} \mathbf{h}^{\top}
+= \begin{bmatrix} -0.2689 \\ 0.2689 \end{bmatrix} \begin{bmatrix} 2.0 & 0.0 \end{bmatrix}
+= \begin{bmatrix} -0.5378 & 0.0 \\ 0.5378 & 0.0 \end{bmatrix}
+++++
+
+* **은닉층으로 전파된 기울기**:
++
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{h}} = \left(\mathbf{W}^{(2)}\right)^{\top} \frac{\partial L}{\partial \mathbf{z}^{(2)}}
+= \begin{bmatrix} 0.6 & 0.1 \\ 0.4 & -0.5 \end{bmatrix} \begin{bmatrix} -0.2689 \\ 0.2689 \end{bmatrix}
+= \begin{bmatrix} -0.1345 \\ -0.2420 \end{bmatrix}
+++++
+
+* **ReLU 통과 후 기울기**: latexmath:[z^{(1)}_1 = 2.0 > 0], latexmath:[z^{(1)}_2 = -1.0 \le 0]이므로 두 번째 뉴런의 기울기는 차단됩니다.
++
+[stem]
+++++
+\frac{\partial L}{\partial \mathbf{z}^{(1)}} = \begin{bmatrix} -0.1345 \times 1 \\ -0.2420 \times 0 \end{bmatrix} = \begin{bmatrix} -0.1345 \\ 0.0 \end{bmatrix}
+++++
+
+==== 수치 그래디언트 검증(Numerical Gradient Check)
+
+직접 구현한 역전파가 정확한지 어떻게 확신할 수 있을까요? 미분의 정의인 **중앙 차분(Central Difference)**을 이용해 각 파라미터 latexmath:[\theta_k]를 아주 작은 값 latexmath:[\epsilon = 10^{-5}]만큼 앞뒤로 흔들어 보고, 해석적 기울기(역전파 결과)와 비교합니다.
+
+[stem]
+++++
+\frac{\partial L}{\partial \theta_k} \approx \frac{L(\theta_k + \epsilon) - L(\theta_k - \epsilon)}{2\epsilon}
+++++
+
+상대 오차(Relative Error)가 latexmath:[10^{-7}] 이하라면 역전파 구현이 수학적으로 정확하다는 강력한 증거가 됩니다. 이제 순수 NumPy로 2층 MLP 순전파·역전파와 수치 그래디언트 검증을 실행해 보겠습니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def softmax(logits: np.ndarray) -> np.ndarray:
+    """수치 안정성을 보장하는 행 단위 Softmax. logits: (N, C) -> (N, C)"""
+    shifted = logits - np.max(logits, axis=1, keepdims=True)
+    exp_z = np.exp(shifted)
+    return exp_z / np.sum(exp_z, axis=1, keepdims=True)
+
+
+def forward_and_loss(
+    X: np.ndarray,
+    y_onehot: np.ndarray,
+    params: dict[str, np.ndarray],
+) -> tuple[float, dict[str, np.ndarray]]:
+    """2층 MLP(ReLU + Softmax) 순전파 및 평균 교차 엔트로피 손실 계산."""
+    # X: (N, D), W1: (D, H), b1: (H,), W2: (H, C), b2: (C,)
+    z1 = X @ params["W1"] + params["b1"]       # (N, H)
+    h = np.maximum(0.0, z1)                    # (N, H) ReLU
+    z2 = h @ params["W2"] + params["b2"]       # (N, C)
+    probs = softmax(z2)                        # (N, C)
+
+    n = X.shape[0]
+    loss = -np.sum(y_onehot * np.log(np.clip(probs, 1e-12, 1.0))) / n
+    cache = {"X": X, "z1": z1, "h": h, "probs": probs, "y_onehot": y_onehot}
+    return float(loss), cache
+
+
+def backward(
+    params: dict[str, np.ndarray],
+    cache: dict[str, np.ndarray],
+) -> dict[str, np.ndarray]:
+    """행렬 기반 역전파로 모든 파라미터의 기울기 계산."""
+    X = cache["X"]               # (N, D)
+    z1 = cache["z1"]             # (N, H)
+    h = cache["h"]               # (N, H)
+    probs = cache["probs"]       # (N, C)
+    y_onehot = cache["y_onehot"] # (N, C)
+    n = X.shape[0]
+
+    dz2 = (probs - y_onehot) / n               # (N, C)
+    dW2 = h.T @ dz2                            # (H, C)
+    db2 = np.sum(dz2, axis=0)                  # (C,)
+
+    dh = dz2 @ params["W2"].T                  # (N, H)
+    dz1 = dh * (z1 > 0.0)                      # (N, H)
+    dW1 = X.T @ dz1                            # (D, H)
+    db1 = np.sum(dz1, axis=0)                  # (H,)
+
+    return {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+
+def numerical_gradient_check(
+    X: np.ndarray,
+    y_onehot: np.ndarray,
+    params: dict[str, np.ndarray],
+    eps: float = 1e-5,
+) -> dict[str, float]:
+    """중앙 차분 수치 미분과 역전파 기울기 간 최대 상대 오차 측정."""
+    _, cache = forward_and_loss(X, y_onehot, params)
+    analytic = backward(params, cache)
+    rel_errors: dict[str, float] = {}
+
+    for name, arr in params.items():
+        num_grad = np.zeros_like(arr)
+        it = np.nditer(arr, flags=["multi_index"], op_flags=["readwrite"])
+        while not it.finished:
+            idx = it.multi_index
+            orig = arr[idx]
+
+            arr[idx] = orig + eps
+            loss_plus, _ = forward_and_loss(X, y_onehot, params)
+            arr[idx] = orig - eps
+            loss_minus, _ = forward_and_loss(X, y_onehot, params)
+            arr[idx] = orig
+
+            num_grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+            it.iternext()
+
+        diff = np.abs(analytic[name] - num_grad)
+        denom = np.maximum(1e-8, np.abs(analytic[name]) + np.abs(num_grad))
+        rel_errors[name] = float(np.max(diff / denom))
+
+    return rel_errors
+
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(42)
+    N, D, H, C = 5, 4, 6, 3
+    X_sample = rng.normal(size=(N, D))
+    labels = rng.integers(0, C, size=N)
+    y_oh = np.eye(C)[labels]
+
+    params = {
+        "W1": rng.normal(scale=0.5, size=(D, H)),
+        "b1": rng.normal(scale=0.1, size=(H,)),
+        "W2": rng.normal(scale=0.5, size=(H, C)),
+        "b2": rng.normal(scale=0.1, size=(C,)),
+    }
+
+    loss, _ = forward_and_loss(X_sample, y_oh, params)
+    errors = numerical_gradient_check(X_sample, y_oh, params)
+    print(f"Initial Loss: {loss:.6f}")
+    for key, err in errors.items():
+        print(f"Max relative error [{key}]: {err:.3e}")
+        assert err < 1e-7, f"Gradient check failed for {key}: {err}"
+    print("All gradient checks passed!")
+----
+
+``[예상 출력 및 정상 기준]``
+
+[literal]
+....
+Initial Loss: 1.565341
+Max relative error [W1]: 2.049e-10
+Max relative error [b1]: 4.326e-10
+Max relative error [W2]: 1.448e-10
+Max relative error [b2]: 2.094e-10
+All gradient checks passed!
+....
+
+모든 파라미터의 상대 오차가 latexmath:[10^{-9}]~latexmath:[10^{-10}] 수준으로 나타나면 역전파 구현이 완벽합니다. 만약 특정 파라미터에서 latexmath:[10^{-2}] 이상이 나온다면 행렬 전치(``T``)나 배치 크기 ``N``으로 나누는 부분을 먼저 점검하십시오.
+
+
+=== 경사 하강법, 미니배치 SGD, 그리고 가중치 초기화
+
+==== 일상 비유: 안개 낀 산에서 골짜기 찾기
+
+손실 함수 latexmath:[L(\boldsymbol{\theta})]는 거대한 산맥 지형과 같습니다. 우리는 안개 속에서 발밑의 경사(기울기 latexmath:[\nabla_{\boldsymbol{\theta}} L])만 느끼며 가장 낮은 골짜기(최소 손실)로 내려가야 합니다. 이때 한 걸음의 보폭이 **학습률(Learning Rate, latexmath:[\eta])**입니다.
+
+* 보폭 latexmath:[\eta]가 너무 크면 골짜기를 훌쩍 건너뛰어 손실이 발산합니다.
+* 보폭 latexmath:[\eta]가 너무 작으면 수천 번 걸어도 제자리에 머뭅니다.
+
+전체 데이터 latexmath:[N]개를 매번 다 계산하는 배치 경사 하강법(Batch GD)은 느리기 때문에, 무작위로 뽑은 작은 묶음(미니배치, 보통 32~256개)마다 가중치를 갱신하는 **미니배치 SGD(Mini-batch Stochastic Gradient Descent)**를 사용합니다. 여기에 공이 굴러가는 관성을 더한 것이 **모멘텀(Momentum)**입니다.
+
+[stem]
+++++
+\mathbf{v}_{t} = \mu \mathbf{v}_{t-1} - \eta \nabla_{\boldsymbol{\theta}} L(\boldsymbol{\theta}_{t-1}), \qquad
+\boldsymbol{\theta}_{t} = \boldsymbol{\theta}_{t-1} + \mathbf{v}_{t}
+++++
+
+일반적으로 모멘텀 계수 latexmath:[\mu = 0.9]를 사용하면 지그재그 진동이 줄어들고 평탄한 구간도 빠르게 통과합니다.
+
+==== 가중치 초기화: Xavier와 He 초기화
+
+학습을 시작할 때 가중치 행렬 ``W``를 어떻게 채워야 할까요? 입력 차원 latexmath:[n_{\text{in}}]과 출력 차원 latexmath:[n_{\text{out}}]에 맞춰 분산을 조절하면 층을 깊게 통과해도 신호가 폭발하거나 사라지지 않습니다.
+
+* **Xavier(Glorot) 초기화** (Sigmoid, Tanh에 적합):
++
+[stem]
+++++
+\mathrm{Var}(W) = \frac{2}{n_{\text{in}} + n_{\text{out}}}
+++++
+
+* **He 초기화** (ReLU 계열에 적합 — 음수 절반이 0이 되므로 분산을 2배로 보정):
++
+[stem]
+++++
+\mathrm{Var}(W) = \frac{2}{n_{\text{in}}}
+++++
+
+[WARNING]
+====
+**치명적 실수: 가중치를 모두 0으로 초기화하지 마십시오!** +
+만약 ``W1 = np.zeros((D, H))``처럼 모든 가중치를 0으로 두면, 은닉층의 모든 뉴런이 똑같은 출력을 내고 역전파에서도 똑같은 기울기를 받습니다. 결과적으로 뉴런이 100개여도 영원히 똑같은 1개 뉴런처럼 행동하는 **대칭성 붕괴 실패(Symmetry Breaking Failure)**가 발생합니다. 편향 ``b``는 0으로 초기화해도 괜찮지만, 가중치 ``W``는 반드시 난수로 초기화해야 합니다.
+====
+
+==== 실습 코드: 비선형 2D 패턴 분류를 위한 미니배치 SGD + 모멘텀 학습
+
+캠퍼스 광장의 원형 표지판(안쪽 원 vs 바깥 고리)처럼 직선 하나로 분리할 수 없는 2차원 동심원 데이터를 2층 MLP로 학습해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def make_concentric_rings(n_per_class: int = 150, seed: int = 7) -> tuple[np.ndarray, np.ndarray]:
+    """직선으로 분리 불가능한 2클래스 동심원 데이터 생성."""
+    rng = np.random.default_rng(seed)
+    angles_in = rng.uniform(0, 2 * np.pi, size=n_per_class)
+    r_in = rng.normal(loc=0.5, scale=0.12, size=n_per_class)
+    x_in = np.stack([r_in * np.cos(angles_in), r_in * np.sin(angles_in)], axis=1)
+
+    angles_out = rng.uniform(0, 2 * np.pi, size=n_per_class)
+    r_out = rng.normal(loc=1.3, scale=0.15, size=n_per_class)
+    x_out = np.stack([r_out * np.cos(angles_out), r_out * np.sin(angles_out)], axis=1)
+
+    X = np.vstack([x_in, x_out])  # (2 * n_per_class, 2)
+    y = np.array([0] * n_per_class + [1] * n_per_class)
+    perm = rng.permutation(len(y))
+    return X[perm], y[perm]
+
+
+def softmax(z: np.ndarray) -> np.ndarray:
+    z_shift = z - np.max(z, axis=1, keepdims=True)
+    e = np.exp(z_shift)
+    return e / np.sum(e, axis=1, keepdims=True)
+
+
+def train_mlp_rings() -> None:
+    X, y = make_concentric_rings(n_per_class=150, seed=7)
+    y_oh = np.eye(2)[y]                         # (300, 2)
+    rng = np.random.default_rng(42)
+
+    D, H, C = 2, 16, 2
+    # He 초기화 (ReLU 은닉층)
+    params = {
+        "W1": rng.normal(0.0, np.sqrt(2.0 / D), size=(D, H)),
+        "b1": np.zeros(H),
+        "W2": rng.normal(0.0, np.sqrt(2.0 / H), size=(H, C)),
+        "b2": np.zeros(C),
+    }
+    velocity = {k: np.zeros_like(v) for k, v in params.items()}
+
+    lr, momentum, batch_size, epochs = 0.1, 0.9, 32, 60
+    n = X.shape[0]
+
+    for epoch in range(1, epochs + 1):
+        perm = rng.permutation(n)
+        for start in range(0, n, batch_size):
+            idx = perm[start : start + batch_size]
+            xb, yb = X[idx], y_oh[idx]          # (B, 2), (B, 2)
+            bs = xb.shape[0]
+
+            # Forward
+            z1 = xb @ params["W1"] + params["b1"]
+            h = np.maximum(0.0, z1)
+            probs = softmax(h @ params["W2"] + params["b2"])
+
+            # Backward
+            dz2 = (probs - yb) / bs
+            grads = {
+                "W2": h.T @ dz2,
+                "b2": np.sum(dz2, axis=0),
+            }
+            dz1 = (dz2 @ params["W2"].T) * (z1 > 0.0)
+            grads["W1"] = xb.T @ dz1
+            grads["b1"] = np.sum(dz1, axis=0)
+
+            # Momentum SGD update
+            for k in params:
+                velocity[k] = momentum * velocity[k] - lr * grads[k]
+                params[k] += velocity[k]
+
+        if epoch in (1, 10, 30, 60):
+            h_all = np.maximum(0.0, X @ params["W1"] + params["b1"])
+            p_all = softmax(h_all @ params["W2"] + params["b2"])
+            loss = -np.mean(np.sum(y_oh * np.log(np.clip(p_all, 1e-12, 1.0)), axis=1))
+            acc = np.mean(np.argmax(p_all, axis=1) == y)
+            print(f"Epoch {epoch:02d} | Loss: {loss:.4f} | Acc: {acc * 100:.2f}%")
+
+    assert acc >= 0.98, f"Expected accuracy >= 98%, got {acc * 100:.2f}%"
+
+
+if __name__ == "__main__":
+    train_mlp_rings()
+----
+
+``[예상 출력 및 정상 기준]``
+
+[literal]
+....
+Epoch 01 | Loss: 0.4352 | Acc: 84.33%
+Epoch 10 | Loss: 0.0326 | Acc: 99.33%
+Epoch 30 | Loss: 0.0147 | Acc: 99.67%
+Epoch 60 | Loss: 0.0110 | Acc: 99.67%
+....
+
+단일 선형 분류기라면 50% 수준에 머무를 동심원 문제를, ReLU 은닉층 16개와 모멘텀 SGD만으로 10에폭 이내에 99% 이상 정확도로 분류했습니다.
+
+
+=== 요약 및 자가 점검
+
+* **표현 학습의 전환**: 수작업 특징(BoW) 대신 다층 퍼셉트론(MLP)은 비선형 활성화 함수(ReLU 등)를 통해 데이터로부터 계층적 특징과 결정 경계를 동시에 학습합니다.
+* **Softmax + Cross-Entropy**: 로짓에서 최댓값을 빼는 수치 안정화가 필수이며, 결합 미분은 latexmath:[\mathbf{p} - \mathbf{y}]로 매우 단순합니다.
+* **역전파와 검증**: 계산 그래프에서 연쇄 법칙을 역방향으로 적용해 모든 기울기를 latexmath:[O(1)] 패스로 구하며, 중앙 차분 수치 미분(상대 오차 latexmath:[< 10^{-7}])으로 구현 정확성을 반드시 검증합니다.
+* **안정적 학습**: 가중치는 0이 아닌 Xavier/He 초기화로 대칭성을 깨고, 미니배치 SGD와 모멘텀으로 빠르게 수렴시킵니다.
+
+****
+.Active Output & Ultralearning Check
+1. **손계산 점검**: 출력 로짓이 latexmath:[\mathbf{z} = [2.0,\; 2.0,\; 0.0\]^{\top}]이고 정답 클래스가 1번(인덱스 0)일 때, Softmax 확률 latexmath:[\mathbf{p}]와 기울기 latexmath:[\partial L / \partial \mathbf{z}]를 손으로 계산해 보십시오.
+   * _힌트/정답_: 최댓값 2.0을 빼면 latexmath:[ [0, 0, -2\] ]. latexmath:[e^0=1, e^{-2}\approx 0.1353]이므로 분모는 2.1353입니다. latexmath:[\mathbf{p} \approx [0.4683,\; 0.4683,\; 0.0634\]^{\top}], 기울기는 latexmath:[\mathbf{p}-\mathbf{y} \approx [-0.5317,\; 0.4683,\; 0.0634\]^{\top}]입니다.
+2. **개념 인출**: ReLU 활성화 함수를 쓰는 은닉층에서 특정 뉴런의 ``z1`` 값이 모든 학습 샘플에 대해 음수가 되면 어떤 현상이 일어나며, 이를 완화하는 방법은 무엇입니까?
+   * _힌트/정답_: ReLU 미분이 0이 되어 해당 뉴런으로 들어오는 기울기가 영구히 0이 되는 **Dead ReLU** 현상이 발생합니다. 학습률을 낮추거나 He 초기화, 또는 Leaky ReLU를 사용해 완화합니다.
+3. **실습 연결**: 다음 장(<<ch-09-cnns>>)에서 이미지의 공간 구조를 직접 다루는 CNN을 배운 뒤, <<lab-pa5>>에서 캠퍼스 강의실 문패 문자 분류용 2층 신경망 전체 파이프라인을 직접 완성하고 검증합니다.
+****

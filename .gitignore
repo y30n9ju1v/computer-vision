@@ -1,0 +1,10 @@
+index.html
+book.pdf
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
+outputs/
+build/

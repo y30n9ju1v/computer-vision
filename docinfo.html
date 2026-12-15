@@ -1,0 +1,156 @@
+<style>
+/* 오프라인 재현 가능한 한국어 산세리프 글꼴 스택 (Noto Sans KR / KoPubWorld 돋움 Pro) */
+@font-face {
+  font-family: "KoPubWorldDotum_Pro";
+  src: local("KoPubWorldDotum_Pro Light"), local("KoPubWorld돋움체_Pro Light");
+  font-weight: 300;
+  font-style: normal;
+}
+@font-face {
+  font-family: "KoPubWorldDotum_Pro";
+  src: local("KoPubWorldDotum_Pro Medium"), local("KoPubWorld돋움체_Pro Medium");
+  font-weight: 400 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "KoPubWorldDotum_Pro";
+  src: local("KoPubWorldDotum_Pro Bold"), local("KoPubWorld돋움체_Pro Bold");
+  font-weight: 600 700;
+  font-style: normal;
+}
+
+body, h1, h2, h3, h4, h5, h6, #toctitle, .title, table, th, td, p, li {
+  font-family: "Noto Sans KR", "KoPubWorldDotum_Pro", "KoPubWorld돋움체_Pro", "KoPubDotum", "Nanum Gothic", "Apple SD Gothic Neo", sans-serif !important;
+  word-break: keep-all;
+}
+code, pre {
+  font-family: "D2Coding", "Menlo", ui-monospace, SFMono-Regular, Monaco, Consolas, monospace !important;
+}
+
+/* 전문 기술서 스타일 사이드바 */
+.sidebarblock {
+  background: #f8f9fa !important;
+  border: 1px solid #e2e6ea !important;
+  border-left: 3.5px solid #495057 !important;
+  border-radius: 3px !important;
+  padding: 0.9em 1.2em !important;
+  margin: 1.2em 0 !important;
+}
+.sidebarblock > .content > .title {
+  color: #212529 !important;
+  font-size: 0.98em !important;
+  font-weight: 700 !important;
+  text-align: left !important;
+  margin-bottom: 0.5em !important;
+}
+.admonitionblock > table {
+  border-left: 3.5px solid #c92a2a !important;
+  background: #fff9f9 !important;
+  border-radius: 3px;
+}
+
+.stemblock {
+  margin: 0.9em 0 !important;
+  overflow-x: auto;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 20mm 16mm 20mm 16mm;
+    @top-center {
+      content: "컴퓨터 비전 입문 (CMU 16-385)";
+      font-family: "Noto Sans KR", "KoPubWorldDotum_Pro", "KoPubWorld돋움체_Pro", sans-serif;
+      font-size: 8.5pt;
+      color: #666666;
+    }
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      font-family: "Noto Sans KR", "KoPubWorldDotum_Pro", "KoPubWorld돋움체_Pro", sans-serif;
+      font-size: 9pt;
+      color: #444444;
+    }
+  }
+  @page :first {
+    @top-center { content: none; }
+    @bottom-center { content: none; }
+  }
+
+  body {
+    font-family: "Noto Sans KR", "KoPubWorldDotum_Pro", "KoPubWorld돋움체_Pro", "Nanum Gothic", "Apple SD Gothic Neo", sans-serif !important;
+    font-size: 10.2pt;
+    line-height: 1.64;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  body.toc2 {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  #toc.toc2 {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-top: 1px solid #dddddd !important;
+    border-bottom: 1px solid #dddddd !important;
+    background: transparent !important;
+    padding: 12pt 0 !important;
+    margin: 16pt 0 24pt 0 !important;
+    page-break-after: always;
+  }
+  #toc.toc2 #toctitle {
+    font-size: 15pt !important;
+    font-weight: 700 !important;
+    margin-bottom: 10pt !important;
+  }
+  #toc.toc2 ul {
+    font-size: 9.2pt !important;
+    line-height: 1.5 !important;
+  }
+
+  #footer {
+    display: none !important;
+  }
+
+  h1, h2, h3, h4, h5 {
+    word-break: keep-all;
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  .listingblock {
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+  pre, code {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    font-size: 8.6pt !important;
+    line-height: 1.48 !important;
+  }
+
+  .imageblock, tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  .admonitionblock, .sidebarblock {
+    page-break-inside: auto;
+    break-inside: auto;
+  }
+
+  table {
+    page-break-inside: auto;
+    font-size: 9pt;
+    table-layout: auto;
+    width: 100%;
+  }
+
+  a {
+    overflow-wrap: anywhere;
+  }
+}
+</style>

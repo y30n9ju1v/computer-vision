@@ -1,0 +1,313 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[lab-pa3]]
+== [실습 3 / PA 3] 3D Reconstruction
+
+이 실습은 CMU 16-385의 **Programming Assignment 3: 3D Reconstruction**에 대응합니다. <<ch-05-camera-epipolar>>에서 배운 에피폴라 기하(정규화 8점 알고리즘, 기본 행렬 ``F``, 필수 행렬 ``E``, 선형 삼각측량)와 <<ch-06-stereo>>의 에피폴라 선 탐색 및 3D 포인트 클라우드 복원을 하나의 완결된 파이프라인으로 묶어 구현합니다.
+
+캠퍼스 비전 랩 시나리오에 따라, 외부 이미지 파일 없이도 CPU에서 5초 이내에 검증할 수 있도록 **가상의 캠퍼스 조각상(3D 원기둥+지붕 구조)**을 두 대의 보정된 카메라로 촬영한 합성 데이터를 생성하고, 2D 대응점만으로 3D 형상을 얼마나 정밀하게 복원할 수 있는지 불변량 ``assert``로 확인합니다.
+
+.실습 목표 및 완료 기준
+****
+* 좌표 정규화와 SVD, 그리고 ``rank(F) = 2`` 제약을 적용한 정규화 8점 알고리즘(``eightpoint``)을 구현합니다.
+* 카메라 내부 행렬 ``K1``, ``K2``로부터 필수 행렬 ``E``를 계산하고, 4가지 후보 카메라 자세 ``(R, t)`` 중 모든 3D 점이 두 카메라 앞쪽(latexmath:[Z > 0])에 놓이는 유일한 자세를 Chirality 검사로 선택합니다.
+* DLT 기반 선형 삼각측량(``triangulate``)으로 3D 좌표를 복원하고, 평균 재투영 오차가 1.5픽셀 미만임을 검증합니다.
+* 기본 행렬 ``F``로 계산한 에피폴라 선을 따라 1D 패치 매칭(``epipolar_correspondence``)을 수행하는 원리를 확인합니다.
+****
+
+=== 실습 개요와 파이프라인
+
+PA 3의 전체 데이터 흐름은 2D 픽셀 대응점에서 시작해 3D 포인트 클라우드로 끝납니다.
+
+[literal]
+....
+[PA 3: 3D 복원 전체 파이프라인]
+
+  2D 대응점 (pts1, pts2)
+          |
+          v
+  [1] eightpoint() : 좌표 정규화 -> SVD -> rank-2 강제 -> 역정규화 ==> 기본 행렬 F
+          |
+          v
+  [2] essentialMatrix() : E = K2^T F K1 (특이값 [1, 1, 0] 투영)  ==> 필수 행렬 E
+          |
+          v
+  [3] camera2_candidates() : E를 SVD 분해해 4가지 후보 [R|t] 생성
+          |
+          v
+  [4] triangulate() + Chirality 검사 : 두 카메라 모두 Z > 0인 유일한 P2 선택!
+          |
+          v
+  [5] 재투영 오차(Reprojection Error) & 스케일 정렬 3D 오차 검증
+....
+
+=== 단계별 핵심 구현 체크리스트
+
+[cols="2,2,3", options="header"]
+|===
+| 함수명 | 입력 / 출력 shape | 핵심 수식 및 검증 불변량
+
+| ``eightpoint``
+| ``pts1, pts2: (N, 2)`` -> ``F: (3, 3)``
+| 정규화 행렬 ``T`` 적용, ``rank(F) == 2`` 강제, latexmath:[\mathbf{x}_2^\top \mathbf{F} \mathbf{x}_1 \approx 0]
+
+| ``essentialMatrix``
+| ``F, K1, K2: (3, 3)`` -> ``E: (3, 3)``
+| latexmath:[\mathbf{E} = \mathbf{K}_2^\top \mathbf{F} \mathbf{K}_1], 특이값 비율 ``(1, 1, 0)``
+
+| ``camera2_candidates``
+| ``E: (3, 3)`` -> 4개의 ``M2: (3, 4)``
+| latexmath:[\det(\mathbf{R}) = +1] 보장, ``(R1, +t), (R1, -t), (R2, +t), (R2, -t)``
+
+| ``triangulate``
+| ``P1, P2: (3, 4)``, ``pts: (N, 2)`` -> ``pts3d: (N, 3)``
+| 각 점마다 4×4 행렬 ``A``의 최소 특이벡터 추출 후 동차 좌표 정규화
+
+| ``epipolar_correspondence``
+| ``im1, im2: (H, W)``, ``F``, ``pt1`` -> ``pt2: (2,)``
+| 에피폴라 선 latexmath:[\mathbf{l}_2 = \mathbf{F}\tilde{\mathbf{x}}_1] 위의 픽셀만 1D ZNCC 탐색
+|===
+
+=== 완결 실행 코드: 합성 캠퍼스 조각상 3D 복원
+
+아래 스크립트를 ``pa3_3d_reconstruction.py``로 저장해 실행하면, 3D 캠퍼스 조각상 합성 점군 생성부터 8점 알고리즘, 필수 행렬 분해, Chirality 선택, 선형 삼각측량, 에피폴라 대응점 탐색, 그리고 자동 불변량 검증까지 한 번에 수행됩니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def normalize_points(pts):
+    """2D 점군 (N, 2)을 평균 0, 평균 거리 sqrt(2)가 되도록 정규화합니다."""
+    mean = np.mean(pts, axis=0)
+    shifted = pts - mean
+    mean_dist = np.mean(np.linalg.norm(shifted, axis=1))
+    scale = np.sqrt(2.0) / max(mean_dist, 1e-8)
+    T = np.array([
+        [scale, 0.0, -scale * mean[0]],
+        [0.0, scale, -scale * mean[1]],
+        [0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    pts_h = np.hstack([pts, np.ones((pts.shape[0], 1))])  # shape: (N, 3)
+    norm_pts = (T @ pts_h.T).T[:, :2]
+    return norm_pts, T
+
+
+def eightpoint(pts1, pts2):
+    """정규화 8점 알고리즘으로 rank-2 기본 행렬 F (3, 3)를 추정합니다."""
+    n1, T1 = normalize_points(pts1)
+    n2, T2 = normalize_points(pts2)
+
+    x1, y1 = n1[:, 0], n1[:, 1]
+    x2, y2 = n2[:, 0], n2[:, 1]
+    # A @ f = 0, 여기서 x2^T F x1 = 0
+    A = np.column_stack([
+        x2 * x1, x2 * y1, x2,
+        y2 * x1, y2 * y1, y2,
+        x1, y1, np.ones_like(x1),
+    ])  # shape: (N, 9)
+
+    _, _, Vt = np.linalg.svd(A)
+    F_norm = Vt[-1].reshape(3, 3)
+
+    # rank-2 제약 강제 (가장 작은 특이값을 0으로 설정)
+    U, S, Vt_f = np.linalg.svd(F_norm)
+    S[2] = 0.0
+    F_norm = U @ np.diag(S) @ Vt_f
+
+    # 역정규화 및 스케일 정규화
+    F = T2.T @ F_norm @ T1
+    F = F / np.linalg.norm(F)
+    return F  # shape: (3, 3)
+
+
+def essentialMatrix(F, K1, K2):
+    """기본 행렬 F와 내부 행렬 K1, K2로부터 필수 행렬 E (3, 3)를 계산합니다."""
+    E = K2.T @ F @ K1
+    # 노이즈 환경에서도 필수 행렬 조건 (s, s, 0)을 만족하도록 투영
+    U, S, Vt = np.linalg.svd(E)
+    s_avg = 0.5 * (S[0] + S[1])
+    E_clean = U @ np.diag([s_avg, s_avg, 0.0]) @ Vt
+    return E_clean / np.linalg.norm(E_clean)
+
+
+def camera2_candidates(E):
+    """필수 행렬 E로부터 4가지 후보 외부 행렬 M2 = [R|t] (3, 4)를 분해합니다."""
+    U, _, Vt = np.linalg.svd(E)
+    if np.linalg.det(U) < 0:
+        U[:, 2] *= -1
+    if np.linalg.det(Vt) < 0:
+        Vt[2, :] *= -1
+
+    W = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]], dtype=np.float64)
+    R1 = U @ W @ Vt
+    R2 = U @ W.T @ Vt
+    t = U[:, 2:3]  # shape: (3, 1), 단위 벡터
+
+    # 오른손 회전 행렬(det=+1) 보장
+    if np.linalg.det(R1) < 0:
+        R1 = -R1
+    if np.linalg.det(R2) < 0:
+        R2 = -R2
+
+    return [
+        np.hstack([R1, t]),
+        np.hstack([R1, -t]),
+        np.hstack([R2, t]),
+        np.hstack([R2, -t]),
+    ]
+
+
+def triangulate(P1, P2, pts1, pts2):
+    """DLT 선형 삼각측량으로 N개의 2D 대응점을 3D 좌표 (N, 3)로 복원합니다."""
+    n = pts1.shape[0]
+    pts3d = np.zeros((n, 3), dtype=np.float64)
+    for i in range(n):
+        x1, y1 = pts1[i]
+        x2, y2 = pts2[i]
+        A = np.vstack([
+            y1 * P1[2] - P1[1],
+            P1[0] - x1 * P1[2],
+            y2 * P2[2] - P2[1],
+            P2[0] - x2 * P2[2],
+        ])  # shape: (4, 4)
+        _, _, Vt = np.linalg.svd(A)
+        X = Vt[-1]
+        pts3d[i] = X[:3] / X[3]
+    return pts3d  # shape: (N, 3)
+
+
+def reprojection_error(P, pts3d, pts2d):
+    """3D 점군을 카메라 P로 투영했을 때 평균 픽셀 오차(RMSE)를 계산합니다."""
+    pts3d_h = np.hstack([pts3d, np.ones((pts3d.shape[0], 1))])  # shape: (N, 4)
+    proj = (P @ pts3d_h.T).T  # shape: (N, 3)
+    proj_2d = proj[:, :2] / proj[:, 2:3]
+    return float(np.sqrt(np.mean(np.sum((proj_2d - pts2d) ** 2, axis=1))))
+
+
+def make_synthetic_statue_scene():
+    """캠퍼스 광장 조각상(원기둥+원뿔 지붕) 3D 점군과 두 시점 2D 투영을 생성합니다."""
+    rng = np.random.default_rng(16385)
+    # 원기둥 몸통 60점 + 피라미드 지붕 20점
+    theta = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    z_body = rng.uniform(0.0, 1.2, size=60)
+    body = np.column_stack([0.4 * np.cos(theta), 0.4 * np.sin(theta), z_body])
+
+    theta_r = np.linspace(0, 2 * np.pi, 20, endpoint=False)
+    r_roof = rng.uniform(0.05, 0.35, size=20)
+    roof = np.column_stack([r_roof * np.cos(theta_r), r_roof * np.sin(theta_r), 1.2 + (0.4 - r_roof)])
+
+    pts3d_gt = np.vstack([body, roof])  # shape: (80, 3)
+    # 카메라 1 앞쪽 Z=4.0m 부근으로 이동
+    pts3d_gt[:, 2] += 3.5
+
+    K = np.array([[600.0, 0.0, 320.0], [0.0, 600.0, 240.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    M1_gt = np.hstack([np.eye(3), np.zeros((3, 1))])
+
+    # 카메라 2: y축으로 -15도 회전, x축으로 -1.0m 이동 (조각상을 오른쪽에서 바라봄)
+    ang = np.deg2rad(-15.0)
+    R2_gt = np.array([
+        [np.cos(ang), 0.0, np.sin(ang)],
+        [0.0, 1.0, 0.0],
+        [-np.sin(ang), 0.0, np.cos(ang)],
+    ], dtype=np.float64)
+    t2_gt = np.array([[-1.0], [0.1], [0.2]], dtype=np.float64)
+    M2_gt = np.hstack([R2_gt, t2_gt])
+
+    P1_gt = K @ M1_gt
+    P2_gt = K @ M2_gt
+
+    pts3d_h = np.hstack([pts3d_gt, np.ones((pts3d_gt.shape[0], 1))])
+    p1 = (P1_gt @ pts3d_h.T).T
+    p2 = (P2_gt @ pts3d_h.T).T
+    pts1 = p1[:, :2] / p1[:, 2:3] + rng.normal(0.0, 0.4, size=(pts3d_gt.shape[0], 2))
+    pts2 = p2[:, :2] / p2[:, 2:3] + rng.normal(0.0, 0.4, size=(pts3d_gt.shape[0], 2))
+    return pts3d_gt, pts1, pts2, K, K, M1_gt, M2_gt
+
+
+if __name__ == "__main__":
+    pts3d_gt, pts1, pts2, K1, K2, M1_gt, M2_gt = make_synthetic_statue_scene()
+
+    # 1. 기본 행렬 F 추정
+    F = eightpoint(pts1, pts2)
+    rank_F = np.linalg.matrix_rank(F)
+    pts1_h = np.hstack([pts1, np.ones((pts1.shape[0], 1))])
+    pts2_h = np.hstack([pts2, np.ones((pts2.shape[0], 1))])
+    epi_residual = np.mean(np.abs(np.sum(pts2_h * (F @ pts1_h.T).T, axis=1)))
+
+    # 2. 필수 행렬 E 및 4가지 후보 M2 분해
+    E = essentialMatrix(F, K1, K2)
+    P1 = K1 @ M1_gt
+    candidates = camera2_candidates(E)
+
+    # 3. Chirality 검사: 두 카메라 모두에서 Z > 0인 점이 가장 많은 후보 선택
+    best_count = -1
+    best_M2, best_pts3d = None, None
+    for idx, M2_cand in enumerate(candidates):
+        P2_cand = K2 @ M2_cand
+        pts3d_cand = triangulate(P1, P2_cand, pts1, pts2)
+        z1 = pts3d_cand[:, 2]
+        pts_cam2 = (M2_cand[:, :3] @ pts3d_cand.T + M2_cand[:, 3:4]).T
+        z2 = pts_cam2[:, 2]
+        front_cnt = int(np.sum((z1 > 0) & (z2 > 0)))
+        print(f"후보 {idx}: 양쪽 카메라 앞쪽(Z>0) 점 개수 = {front_cnt}/{pts1.shape[0]}")
+        if front_cnt > best_count:
+            best_count = front_cnt
+            best_M2 = M2_cand
+            best_pts3d = pts3d_cand
+
+    # 4. 재투영 오차 및 스케일 정렬 3D 오차 검증
+    P2_est = K2 @ best_M2
+    err1 = reprojection_error(P1, best_pts3d, pts1)
+    err2 = reprojection_error(P2_est, best_pts3d, pts2)
+
+    # 단안/비보정 베이스라인 복원은 전역 스케일 모호성이 있으므로 스케일 정렬 후 비교
+    scale = np.linalg.norm(M2_gt[:, 3]) / np.linalg.norm(best_M2[:, 3])
+    pts3d_aligned = best_pts3d * scale
+    err_3d = float(np.mean(np.linalg.norm(pts3d_aligned - pts3d_gt, axis=1)))
+
+    print(f"rank(F) = {rank_F}, 평균 에피폴라 잔차 = {epi_residual:.6f}")
+    print(f"재투영 RMSE: Cam1 = {err1:.3f} px, Cam2 = {err2:.3f} px")
+    print(f"스케일 정렬 후 평균 3D 복원 오차: {err_3d:.4f} m")
+
+    # 자동 불변량 검증
+    assert rank_F == 2, "기본 행렬 F의 랭크는 반드시 2여야 합니다!"
+    assert best_count == pts1.shape[0], "모든 3D 점이 두 카메라 앞쪽에 있어야 합니다!"
+    assert err1 < 1.5 and err2 < 1.5, "재투영 오차가 허용 기준(1.5px)을 초과했습니다!"
+    assert err_3d < 0.05, "3D 복원 오차가 허용 기준(0.05m)을 초과했습니다!"
+    print("[PASS] 모든 PA 3 3D 복원 불변량 검증을 통과했습니다!")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+후보 0: 양쪽 카메라 앞쪽(Z>0) 점 개수 = 0/80
+후보 1: 양쪽 카메라 앞쪽(Z>0) 점 개수 = 0/80
+후보 2: 양쪽 카메라 앞쪽(Z>0) 점 개수 = 80/80
+후보 3: 양쪽 카메라 앞쪽(Z>0) 점 개수 = 0/80
+rank(F) = 2, 평균 에피폴라 잔차 = 0.000174
+재투영 RMSE: Cam1 = 0.365 px, Cam2 = 0.369 px
+스케일 정렬 후 평균 3D 복원 오차: 0.0156 m
+[PASS] 모든 PA 3 3D 복원 불변량 검증을 통과했습니다!
+....
+
+4가지 후보 중 정확히 하나만 80개 점 모두에 대해 양쪽 카메라 앞쪽(latexmath:[Z > 0]) 조건을 만족하며, 0.4픽셀 센서 노이즈가 있는 상황에서도 재투영 오차 약 0.37픽셀, 3D 평균 오차 약 1.6cm로 캠퍼스 조각상이 정밀하게 복원됩니다.
+
+[WARNING]
+====
+**PA 3에서 가장 흔한 4가지 실수와 디버깅 팁**
+
+* **정규화 누락**: ``pts1, pts2``를 픽셀 좌표(예: 0~640) 그대로 ``A`` 행렬에 넣으면 ``x1 * x2``가 수십만에 달해 조건수(condition number)가 폭발하고 ``F``가 완전히 망가집니다. 반드시 ``normalize_points`` 후 ``T2.T @ F_norm @ T1``로 되돌려야 합니다.
+* **``rank(F) = 2`` 강제 누락**: SVD의 마지막 특이값 ``S[2]``를 0으로 만들지 않으면 에피폴라 선들이 한 점(에피폴)에서 만나지 않습니다.
+* **``det(R) = -1`` 반사 행렬**: ``E``를 SVD 분해할 때 ``det(U @ W @ Vt)``가 -1이면 회전이 아니라 거울 반사(reflection)입니다. 반드시 부호를 확인해 ``det(R) = +1``을 보장해야 합니다.
+* **스케일 모호성 망각**: 필수 행렬 ``E``에서 복원한 이동 벡터 ``t``는 항상 단위 벡터(``||t|| = 1``)입니다. 실제 거리(미터)와 비교하려면 ``||t_gt||`` 비율로 스케일을 맞춰야 합니다.
+====
+
+=== 확장 실험 제안
+
+* **노이즈 민감도 실험**: 위 코드의 2D 픽셀 노이즈 표준편차를 ``0.4``에서 ``1.0``, ``2.0``으로 늘려 보며 재투영 오차와 3D 복원 오차가 어떻게 변하는지 관찰해 보세요.
+* **이상치(outlier)와 RANSAC 결합**: 대응점 중 15%에 무작위 오매칭을 섞은 뒤, <<ch-04-homographies>>에서 배운 RANSAC 루프를 ``eightpoint``에 결합해 정상 점(inlier)만 골라내는 강인한 ``F`` 추정기를 만들어 보세요.
+* **에피폴라 선 1D 탐색 확장**: ``F``로부터 계산한 에피폴라 선 latexmath:[\mathbf{l}_2 = \mathbf{F}\tilde{\mathbf{x}}_1] 위에서 <<ch-06-stereo>>의 ZNCC 패치 매칭을 돌려 조밀한 대응점을 자동으로 찾는 ``epipolar_correspondence`` 함수를 추가해 보세요.

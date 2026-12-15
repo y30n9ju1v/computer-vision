@@ -1,0 +1,548 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-02-pyramids-hough]]
+== 영상 피라미드, 주파수 영역, 그리고 허프 변환
+
+.이 장의 학습 목표
+****
+* 단순 다운샘플링이 일으키는 **에일리어싱(Aliasing)**의 원인을 이해하고, 가우시안 저역 통과 필터로 이를 방지하는 원리를 설명할 수 있습니다.
+* **가우시안 피라미드**와 **라플라시안 피라미드**를 직접 구현하고, 라플라시안 피라미드로부터 원본 영상을 오차 없이 복원할 수 있습니다.
+* **2차원 푸리에 변환(2D FFT)**으로 영상을 주파수 영역에서 해석하고, 공간 영역 합성곱과 주파수 영역 곱셈의 동치성(합성곱 정리)을 코드로 확인할 수 있습니다.
+* **캐니(Canny) 에지 검출**의 4단계(스무딩 → 그래디언트 → 비최대 억제 → 히스테리시스)를 이해하고, **허프 변환(Hough Transform)**으로 직선과 원을 검출할 수 있습니다.
+****
+
+<<ch-01-filtering>>에서 우리는 캠퍼스 비전 랩(Campus Vision Lab)의 건물 복도 영상에 가우시안 필터와 소벨 필터를 적용해 노이즈를 줄이고 에지 강도를 계산했습니다.
+이제 세 가지 실전 질문이 자연스럽게 따라옵니다.
+
+. 4K 해상도로 촬영한 캠퍼스 벽면 포스터 사진을 모바일 화면 크기로 절반씩 줄였더니, 줄무늬 벽돌에 없던 물결무늬가 생겼습니다. 왜 이런 현상이 벌어지며 어떻게 막을 수 있을까요?
+. 캠퍼스 사진 속 포스터는 가까이서 찍으면 크고, 복도 끝에서 찍으면 작습니다. 크기(스케일)가 다른 물체를 효율적으로 표현하고, 영상의 부드러운 성분과 날카로운 성분을 분리해 보려면 어떤 도구가 필요할까요?
+. 소벨 필터로 얻은 에지 픽셀들은 아직 '점들의 구름'에 불과합니다. 이 점들 속에서 복도 천장의 직선과 시계탑의 원형 테두리를 기하학적 도형으로 뽑아내려면 어떻게 해야 할까요?
+
+이 장에서는 CMU 16-385의 3강(Image Pyramids & Frequency Domain)과 4강(Hough Transform)을 따라가며 **다중 스케일 표현**, **주파수 해석**, 그리고 **기하 도형 검출**의 핵심 원리를 손계산과 실행 가능한 NumPy 코드로 완전히 익힙니다.
+
+=== 다운샘플링과 에일리어싱: 왜 먼저 흐리게 해야 할까?
+
+영상을 가로·세로 절반 크기로 줄이는 가장 단순한 방법은 짝수 번째 행과 열만 골라내는 것(서브샘플링, Subsampling)입니다.
+하지만 아무런 사전 처리 없이 픽셀을 건너뛰면 원본에는 없던 거짓 패턴이 나타납니다. 이를 **에일리어싱(Aliasing)**이라고 합니다.
+
+==== 일상 비유: 마차 바퀴 착시와 줄무늬 셔츠
+
+영화 속에서 빠르게 앞으로 굴러가는 마차 바퀴가 거꾸로 천천히 도는 것처럼 보인 적이 있을 것입니다.
+카메라가 초당 24장만 찍기 때문에, 바퀴살이 한 프레임 사이에 거의 한 바퀴 가까이 돌아버리면 우리 눈에는 오히려 뒤로 조금 움직인 것처럼 보입니다.
+마찬가지로 촘촘한 줄무늬 셔츠를 저해상도 카메라로 찍으면 이상한 물결무늬(모아레, Moiré)가 생깁니다.
+원인은 똑같습니다. **변화가 너무 빠른 고주파 신호를 너무 성긴 간격으로 표본화(Sampling)했기 때문**입니다.
+
+==== 작은 숫자 손계산: 8픽셀 신호의 에일리어싱
+
+가로 8픽셀짜리 1차원 줄무늬 영상을 생각해 봅시다. 밝기가 0과 100을 한 칸마다 번갈아 가며 진동하는 최고 주파수 신호입니다.
+
+* 원본 신호: `` ``x = [0, 100, 0, 100, 0, 100, 0, 100]`` `` (길이 8)
+* 단순 2배 다운샘플링(짝수 인덱스 ``0, 2, 4, 6``만 추출): `` ``x_sub = [0, 0, 0, 0]`` `` (길이 4)
+
+원본은 분명히 흑백이 강하게 교차하는 줄무늬였는데, 2배로 줄였더니 완전히 까만 단색 영상이 되어 버렸습니다!
+만약 홀수 인덱스 ``1, 3, 5, 7``을 뽑았다면 `` ``[100, 100, 100, 100]`` ``이라는 완전히 하얀 영상이 됩니다.
+고주파 신호가 저주파(여기서는 0Hz 직류 성분)로 위장(alias)해 버린 것입니다.
+
+신호 처리의 핵심 법칙인 **나이퀴스트–섀넌 표본화 정리(Nyquist–Shannon Sampling Theorem)**는 이 현상을 정확히 규정합니다.
+
+[stem]
+++++
+f_s \ge 2 f_{\max}
+++++
+
+표본화 주파수 latexmath:[f_s]가 신호에 포함된 최대 주파수 latexmath:[f_{\max}]의 최소 2배 이상이어야 원본 신호의 정보를 왜곡 없이 보존할 수 있습니다.
+따라서 해상도를 절반으로 줄여 latexmath:[f_s]가 반으로 떨어지기 전에, **먼저 가우시안 필터(저역 통과 필터, Low-Pass Filter)로 고주파 성분을 부드럽게 제거**해야 합니다.
+위의 8픽셀 신호에 ``[0.25, 0.5, 0.25]`` 평균 필터를 먼저 통과시키면 모든 값이 ``50``으로 부드러워지고, 그다음 2배 다운샘플링하면 `` ``[50, 50, 50, 50]`` ``이라는 자연스러운 회색 평균을 얻게 됩니다.
+
+[WARNING]
+====
+**흔한 실수: NumPy 슬라이싱만으로 이미지 축소하기**
+
+입문자가 영상 크기를 줄일 때 `` ``small = img[::2, ::2]`` ``처럼 바로 슬라이싱하는 경우가 많습니다.
+텍스처가 풍부한 캠퍼스 벽돌이나 격자 창문 영상에 이 방식을 쓰면 심각한 에일리어싱과 계단 현상이 발생합니다.
+반드시 가우시안 스무딩(저역 통과 필터링)을 먼저 적용한 뒤에 짝수 픽셀을 추출해야 합니다.
+====
+
+=== 가우시안 피라미드와 라플라시안 피라미드
+
+에일리어싱 없이 해상도를 단계적으로 절반씩 줄여 쌓아 올린 영상 묶음을 **가우시안 피라미드(Gaussian Pyramid)**라고 합니다.
+캠퍼스 비전 랩에서 크기를 모르는 포스터를 찾을 때, 포스터 템플릿을 키웠다 줄였다 하는 대신 입력 영상의 가우시안 피라미드를 만들어 두면 다양한 스케일을 한 번에 탐색할 수 있습니다.
+
+.개념 흐름 도식: 가우시안 피라미드와 라플라시안 피라미드
+[literal]
+----
+[가우시안 피라미드 (저주파 누적)]       [라플라시안 피라미드 (대역별 디테일)]
+
+  G0 (원본, H x W) ──────────────────(-)──▶ L0 = G0 - Up(G1)  (가장 미세한 디테일)
+   │  Blur + Down(2x)                 ▲
+   ▼                                  │ Up(2x) + Blur
+  G1 (H/2 x W/2)   ──────────────────(-)──▶ L1 = G1 - Up(G2)  (중간 크기 디테일)
+   │  Blur + Down(2x)                 ▲
+   ▼                                  │ Up(2x) + Blur
+  G2 (H/4 x W/4)   ───────────────────────▶ G2 (가장 거친 저주파 기저 영상)
+----
+
+수식으로 정리하면 다음과 같습니다.
+레벨 latexmath:[k]의 가우시안 영상 latexmath:[G_k]에서 다음 레벨 latexmath:[G_{k+1}]을 만들고, 이를 다시 2배 업샘플링(latexmath:[\operatorname{Up}])해 빼면 그 스케일에만 존재하는 디테일(대역 통과 성분)인 **라플라시안 피라미드(Laplacian Pyramid)** latexmath:[L_k]가 됩니다.
+
+[stem]
+++++
+G_{k+1} = \operatorname{Down}(G_k * g_\sigma), \qquad
+L_k = G_k - \operatorname{Up}(G_{k+1})
+++++
+
+라플라시안 피라미드의 가장 놀라운 성질은 **완전 복원(Perfect Reconstruction)**입니다.
+가장 작은 가우시안 영상 latexmath:[G_K]에서 시작해, 업샘플링한 결과에 라플라시안 잔차 latexmath:[L_k]를 차례로 더하면 원본 영상 latexmath:[G_0]가 손실 없이 100% 되살아납니다.
+
+[stem]
+++++
+\hat{G}_k = L_k + \operatorname{Up}(\hat{G}_{k+1}), \qquad \hat{G}_K = G_K
+++++
+
+==== 작은 숫자 손계산: 4픽셀 영상의 라플라시안 분해와 복원
+
+4개의 픽셀로 이루어진 1차원 영상 `` ``G0 = [10, 14, 22, 30]`` ``을 2배 인접 평균으로 축소하고, 최근접 복제로 업샘플링해 봅시다.
+
+. 축소(Down): 두 칸씩 평균을 내면 `` ``G1 = [(10+14)/2, (22+30)/2] = [12, 26]`` ``
+. 확대(Up): 각 값을 2번씩 복제하면 `` ``Up(G1) = [12, 12, 26, 26]`` ``
+. 라플라시안 잔차: `` ``L0 = G0 - Up(G1) = [10-12, 14-12, 22-26, 30-26] = [-2, +2, -4, +4]`` ``
+. 복원: `` ``Up(G1) + L0 = [12-2, 12+2, 26-4, 26+4] = [10, 14, 22, 30] = G0`` ``
+
+잔차 `` ``L0`` ``의 절댓값이 원본 `` ``G0`` ``보다 훨씬 작아진 것을 볼 수 있습니다.
+이 성질 덕분에 라플라시안 피라미드는 **영상 압축**, **다중 대역 블렌딩(사과와 오렌지를 경계선 없이 자연스럽게 합치기)**, **멀티스케일 특징 검출**의 핵심 기반이 됩니다.
+
+==== 실습 코드 1: 가우시안·라플라시안 피라미드 구현 및 무손실 복원 검증
+
+NumPy만으로 2차원 가우시안·라플라시안 피라미드를 구축하고 복원 오차가 부동소수점 정밀도 수준(latexmath:[< 10^{-12}])임을 확인해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def gaussian_kernel_1d(sigma: float = 1.0, radius: int = 2) -> np.ndarray:
+    """정규화된 1D 가우시안 커널을 생성합니다."""
+    x = np.arange(-radius, radius + 1, dtype=np.float64)
+    k = np.exp(-0.5 * (x / sigma) ** 2)
+    return k / k.sum()  # shape: (2*radius + 1,)
+
+
+def blur_2d(img: np.ndarray, kernel_1d: np.ndarray) -> np.ndarray:
+    """분리 가능한(separable) 2D 가우시안 블러를 수행합니다."""
+    r = len(kernel_1d) // 2
+    # 가로 방향 패딩 및 합성곱: (H, W) -> (H, W)
+    padded_x = np.pad(img, ((0, 0), (r, r)), mode="reflect")
+    temp = np.zeros_like(img, dtype=np.float64)
+    for i, w in enumerate(kernel_1d):
+        temp += w * padded_x[:, i : i + img.shape[1]]
+
+    # 세로 방향 패딩 및 합성곱: (H, W) -> (H, W)
+    padded_y = np.pad(temp, ((r, r), (0, 0)), mode="reflect")
+    out = np.zeros_like(img, dtype=np.float64)
+    for i, w in enumerate(kernel_1d):
+        out += w * padded_y[i : i + img.shape[0], :]
+    return out
+
+
+def downsample_2x(img: np.ndarray, k1d: np.ndarray) -> np.ndarray:
+    """가우시안 블러 후 2배 다운샘플링합니다."""
+    blurred = blur_2d(img, k1d)
+    return blurred[::2, ::2]  # shape: (H//2, W//2)
+
+
+def upsample_2x(img: np.ndarray, target_shape: tuple[int, int], k1d: np.ndarray) -> np.ndarray:
+    """0-삽입 후 4배 스케일 가우시안 보간으로 2배 업샘플링합니다."""
+    up = np.zeros(target_shape, dtype=np.float64)
+    up[::2, ::2] = img
+    return 4.0 * blur_2d(up, k1d)  # shape: target_shape
+
+
+def build_pyramids(img: np.ndarray, levels: int = 4) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """가우시안 피라미드와 라플라시안 피라미드를 반환합니다."""
+    k1d = gaussian_kernel_1d(sigma=1.0, radius=2)
+    g_pyr = [img.astype(np.float64)]
+    for _ in range(levels - 1):
+        g_pyr.append(downsample_2x(g_pyr[-1], k1d))
+
+    l_pyr = []
+    for k in range(levels - 1):
+        up = upsample_2x(g_pyr[k + 1], g_pyr[k].shape, k1d)
+        l_pyr.append(g_pyr[k] - up)
+    l_pyr.append(g_pyr[-1])  # 최상위 기저 영상 G_{K-1}
+    return g_pyr, l_pyr
+
+
+def reconstruct_from_laplacian(l_pyr: list[np.ndarray]) -> np.ndarray:
+    """라플라시안 피라미드에서 원본 영상을 복원합니다."""
+    k1d = gaussian_kernel_1d(sigma=1.0, radius=2)
+    curr = l_pyr[-1].copy()
+    for k in range(len(l_pyr) - 2, -1, -1):
+        curr = l_pyr[k] + upsample_2x(curr, l_pyr[k].shape, k1d)
+    return curr
+
+
+if __name__ == "__main__":
+    # 캠퍼스 포스터를 모사한 64x64 합성 영상 (부드러운 배경 + 날카로운 사각형 테두리)
+    H, W = 64, 64
+    yy, xx = np.mgrid[0:H, 0:W]
+    img = 40.0 + 30.0 * np.sin(2 * np.pi * xx / 32.0)
+    img[16:48, 20:44] += 120.0  # shape: (64, 64)
+
+    g_pyr, l_pyr = build_pyramids(img, levels=4)
+    recon = reconstruct_from_laplacian(l_pyr)
+    max_err = np.max(np.abs(img - recon))
+
+    print("=== 가우시안 / 라플라시안 피라미드 요약 ===")
+    for idx, (g, lap) in enumerate(zip(g_pyr, l_pyr)):
+        print(f"Level {idx}: shape={g.shape}, G_std={g.std():6.2f}, L_std={lap.std():6.2f}")
+    print(f"최대 복원 오차: {max_err:.3e}")
+    assert max_err < 1e-12, "복원 오차가 허용치를 초과했습니다!"
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+----
+=== 가우시안 / 라플라시안 피라미드 요약 ===
+Level 0: shape=(64, 64), G_std= 60.41, L_std= 18.89
+Level 1: shape=(32, 32), G_std= 57.11, L_std= 16.05
+Level 2: shape=(16, 16), G_std= 51.07, L_std= 17.61
+Level 3: shape=(8, 8), G_std= 40.32, L_std= 40.32
+최대 복원 오차: 5.684e-14
+----
+* 각 레벨마다 해상도가 ``(64, 64) → (32, 32) → (16, 16) → (8, 8)``로 정확히 절반씩 줄어들고, ``L_std``가 ``G_std``보다 훨씬 작게 압축됩니다.
+* 최대 복원 오차가 latexmath:[10^{-12}] 미만이면 완벽하게 구현된 것입니다.
+
+=== 주파수 영역과 2차원 푸리에 변환(2D FFT)
+
+영상의 에일리어싱과 피라미드를 가장 근본적으로 이해하는 렌즈가 바로 **주파수 영역(Frequency Domain)**입니다.
+
+==== 일상 비유: 오케스트라 화음을 악보로 분해하기
+
+오케스트라가 연주하는 복합적인 소리 파형(시간 영역)을 그대로 눈으로 보면 복잡한 꼬불꼬불한 선일 뿐입니다.
+하지만 이퀄라이저(주파수 영역)로 보면 "저음 첼로 60%, 중음 바이올린 30%, 고음 트라이앵글 10%"처럼 성분별 크기가 한눈에 보입니다.
+2차원 영상도 똑같습니다. 어떤 영상이든 **다양한 방향과 간격(주파수)을 가진 2차원 사인·코사인 물결무늬의 합**으로 완벽하게 분해할 수 있습니다.
+
+==== 2차원 이산 푸리에 변환(2D DFT)과 합성곱 정리
+
+크기 latexmath:[M \times N]인 영상 latexmath:[I(x, y)]의 2차원 이산 푸리에 변환 latexmath:[F(u, v)]는 다음과 같이 정의됩니다.
+
+[stem]
+++++
+F(u, v) = \sum_{x=0}^{M-1} \sum_{y=0}^{N-1} I(x, y) \exp\!\left( -j 2\pi \left(\frac{ux}{M} + \frac{vy}{N}\right) \right)
+++++
+
+여기서 latexmath:[u, v]는 각각 세로·가로 방향의 공간 주파수이며, latexmath:[F(u, v)]는 복소수입니다.
+복소수의 크기 latexmath:[|F(u, v)|]는 해당 주파수 물결이 영상에 얼마나 강하게 들어 있는지(진폭 스펙트럼)를, 각도 latexmath:[\angle F(u, v)]는 그 물결이 어디에 위치하는지(위상 스펙트럼)를 나타냅니다.
+
+* **저주파 성분** (`` ``fftshift`` `` 후 스펙트럼의 **중앙**): 영상 전체의 평균 밝기(DC 성분, latexmath:[F(0, 0)])와 부드럽게 변하는 배경입니다.
+* **고주파 성분** (`` ``fftshift`` `` 후 스펙트럼의 **외곽**): 날카로운 에지, 미세한 벽돌 질감, 그리고 픽셀 단위 노이즈입니다.
+
+푸리에 변환이 컴퓨터 비전에서 강력한 가장 큰 이유는 **합성곱 정리(Convolution Theorem)** 때문입니다.
+
+[stem]
+++++
+(I * h)(x, y) \;\Longleftrightarrow\; F(u, v) \cdot H(u, v)
+++++
+
+공간 영역에서 계산량이 큰 2차원 합성곱(latexmath:[I * h])은, 주파수 영역에서는 단순히 **같은 위치의 복소수끼리 원소별 곱셈(latexmath:[F \cdot H])**을 하는 것과 완전히 같습니다!
+가우시안 커널의 푸리에 변환 역시 가우시안 모양이므로, 가우시안 블러는 주파수 영역의 중앙(저주파)은 1에 가깝게 통과시키고 외곽(고주파)은 부드럽게 0으로 깎아 내는 **이상적인 저역 통과 필터**입니다.
+
+==== 작은 숫자 손계산: 2×2 평탄 패치 vs 체크무늬 패치
+
+크기 2×2인 두 영상을 비교해 봅시다.
+
+* 평탄 패치 ``A = [[10, 10], [10, 10]]``:
+  * DC 성분 latexmath:[F(0, 0) = 10 + 10 + 10 + 10 = 40]
+  * 최고주파 latexmath:[F(1, 1) = 10 - 10 - 10 + 10 = 0]
+  * 모든 에너지가 저주파 ``(0, 0)``에 100% 집중됩니다.
+* 체크무늬 패치 ``B = [[10, -10], [-10, 10]]``:
+  * DC 성분 latexmath:[F(0, 0) = 10 - 10 - 10 + 10 = 0]
+  * 최고주파 latexmath:[F(1, 1) = 10 - (-10) - (-10) + 10 = 40]
+  * 모든 에너지가 최고주파 ``(1, 1)``에 100% 집중됩니다.
+
+==== 실습 코드 2: 2D FFT 스펙트럼 분석과 가우시안 vs 이상적 저역 통과 필터
+
+캠퍼스 복도 벽면의 규칙적인 격자 노이즈를 주파수 영역에서 제거해 봅시다. 원형으로 칼같이 잘라내는 이상적 필터(Ideal LPF)와 부드러운 가우시안 필터(Gaussian LPF)의 차이(링잉 현상 여부)를 수치로 비교합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def fft_lowpass_filter(img: np.ndarray, cutoff: float, mode: str = "gaussian") -> np.ndarray:
+    """2D FFT를 이용해 주파수 영역 저역 통과 필터를 적용합니다."""
+    H, W = img.shape
+    F = np.fft.fft2(img)                   # shape: (H, W), complex128
+    F_shift = np.fft.fftshift(F)           # 저주파를 중앙으로 이동
+
+    yy, xx = np.mgrid[0:H, 0:W]
+    cy, cx = H // 2, W // 2
+    dist2 = (yy - cy) ** 2 + (xx - cx) ** 2
+
+    if mode == "gaussian":
+        mask = np.exp(-dist2 / (2.0 * cutoff ** 2))
+    elif mode == "ideal":
+        mask = (dist2 <= cutoff ** 2).astype(np.float64)
+    else:
+        raise ValueError(f"Unknown mode: {mode}")
+
+    F_filtered = F_shift * mask
+    img_back = np.fft.ifft2(np.fft.ifftshift(F_filtered)).real
+    return img_back  # shape: (H, W)
+
+
+if __name__ == "__main__":
+    H, W = 64, 64
+    yy, xx = np.mgrid[0:H, 0:W]
+    # 원본: 왼쪽은 어둡고 오른쪽은 밝은 계단 에지 (캠퍼스 벽면 경계)
+    clean = np.where(xx >= 32, 100.0, 0.0)
+    # 고주파 주기 노이즈 추가
+    noisy = clean + 25.0 * np.cos(2 * np.pi * xx / 4.0)
+
+    out_gauss = fft_lowpass_filter(noisy, cutoff=8.0, mode="gaussian")
+    out_ideal = fft_lowpass_filter(noisy, cutoff=8.0, mode="ideal")
+
+    # 에지 오른쪽 평탄 구간(x=36..58)에서 오버슈트/언더슈트(링잉) 정도 확인
+    flat_gauss = out_gauss[32, 36:58]
+    flat_ideal = out_ideal[32, 36:58]
+
+    print(f"노이즈 입력 MSE:          {np.mean((noisy - clean) ** 2):.2f}")
+    print(f"Gaussian LPF MSE:         {np.mean((out_gauss - clean) ** 2):.2f}")
+    print(f"Ideal LPF MSE:            {np.mean((out_ideal - clean) ** 2):.2f}")
+    print(f"평탄부 최대값 (Gaussian): {flat_gauss.max():.2f} (100 초과분 = 링잉)")
+    print(f"평탄부 최대값 (Ideal):    {flat_ideal.max():.2f} (칼같이 자르면 물결 링잉 발생!)")
+    assert flat_ideal.max() > flat_gauss.max(), "이상적 LPF에서 링잉이 더 커야 합니다."
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+----
+노이즈 입력 MSE:          312.50
+Gaussian LPF MSE:         66.08
+Ideal LPF MSE:            40.66
+평탄부 최대값 (Gaussian): 100.00 (100 초과분 = 링잉)
+평탄부 최대값 (Ideal):    108.92 (칼같이 자르면 물결 링잉 발생!)
+----
+* 이상적 저역 통과 필터는 주파수를 칼같이 자른 대가로 공간 영역에서 sinc 함수와 합성곱이 되어 평탄부가 ``108.92``까지 치솟는 **링잉(Ringing, 깁스 현상)**을 만듭니다. 반면 가우시안 필터는 ``100.00``을 넘지 않고 매끄럽게 수렴합니다.
+
+=== 캐니 에지 검출(Canny Edge Detection)
+
+이제 영상에서 기하학적 선과 원을 찾기 위한 첫 관문인 **에지 검출**로 넘어갑니다.
+<<ch-01-filtering>>의 소벨(Sobel) 필터는 에지 강도 latexmath:[M = \sqrt{I_x^2 + I_y^2}]를 주지만, 에지가 3~5픽셀 두께로 두껍고 노이즈에 취약합니다.
+**캐니(Canny) 에지 검출기**는 다음 4단계로 1픽셀 두께의 깨끗한 이진 에지 맵을 뽑아냅니다.
+
+.개념 흐름 도식: 캐니 에지 검출 4단계 파이프라인
+[literal]
+----
+입력 영상 ──▶ [1] 가우시안 스무딩 ──▶ [2] 소벨 그래디언트 (크기 M, 방향 θ)
+                                                    │
+최종 에지 ◀── [4] 이중 임계값 & 히스테리시스 ◀── [3] 비최대 억제 (NMS: 1픽셀 세선화)
+----
+
+. **가우시안 스무딩**: 노이즈로 인한 가짜 에지를 억제합니다.
+. **소벨 그래디언트**: 각 픽셀에서 크기 latexmath:[M(x, y) = \sqrt{I_x^2 + I_y^2}]와 방향 latexmath:[\theta(x, y) = \operatorname{atan2}(I_y, I_x)]를 계산합니다.
+. **비최대 억제(Non-Maximum Suppression, NMS)**: 에지의 '능선 꼭대기'만 남깁니다. 그래디언트 방향 latexmath:[\theta]를 가장 가까운 4개 축(``0°``, ``45°``, ``90°``, ``135°``) 중 하나로 양자화한 뒤, 그 방향의 앞뒤 두 이웃 픽셀보다 자신이 크거나 같을 때만 값을 유지하고 아니면 ``0``으로 지웁니다.
+. **이중 임계값과 히스테리시스(Double Threshold & Hysteresis)**:
+   * 높은 임계값 latexmath:[T_{\text{high}}] 이상이면 **강한 에지(확정)**,
+   * 낮은 임계값 latexmath:[T_{\text{low}}] 미만이면 **비에지(제거)**,
+   * 그 사이 값인 **약한 에지**는 강한 에지와 8-이웃으로 연결되어 있을 때만 최종 에지로 살려둡니다.
+
+==== 작은 숫자 손계산: 3×3 패치의 비최대 억제(NMS)
+
+수직 에지(그래디언트 방향이 가로 ``0°``)가 지나가는 3×3 그래디언트 크기 패치를 봅시다.
+
+[cols="1,1,1", options="header"]
+|===
+| 왼쪽 (``x-1``) | 중앙 (``x``) | 오른쪽 (``x+1``)
+| ``12`` | ``45`` | ``18``
+| ``15`` | ``50`` | ``20``
+| ``10`` | ``42`` | ``16``
+|===
+
+중앙 픽셀 ``(1, 1)``의 값은 ``50``이고, 그래디언트 방향이 가로(``0°``)이므로 비교 대상은 같은 행의 왼쪽(``15``)과 오른쪽(``20``)입니다.
+``50 >= 15``이고 ``50 >= 20``이므로 중앙 픽셀은 살아남습니다.
+반면 왼쪽 픽셀(``15``)은 오른쪽 이웃(``50``)보다 작으므로 ``0``으로 억제됩니다. 결과적으로 두꺼운 에지 띠가 1픽셀 두께의 날카로운 선으로 바뀝니다.
+
+[WARNING]
+====
+**흔한 실수: 에지 방향과 그래디언트 방향 혼동**
+
+수직으로 서 있는 에지(벽 모서리)의 밝기 변화(그래디언트)는 **가로 방향(0°)**으로 일어납니다!
+NMS는 에지를 따라가는 방향이 아니라 **에지를 가로지르는 그래디언트 방향**의 이웃과 비교해야 에지 두께를 1픽셀로 줄일 수 있습니다.
+====
+
+=== 허프 변환(Hough Transform): 점들의 투표로 직선과 원 찾기
+
+캐니 에지 검출을 마쳤지만, 실제 캠퍼스 복도 사진에서는 조명이 어둡거나 학생이 앞을 가려 직선 에지가 중간중간 끊어져 있고 노이즈 점도 섞여 있습니다.
+**허프 변환(Hough Transform)**은 끊어진 점들 사이에서도 강건하게 직선과 원을 찾아내는 **투표(Voting) 알고리즘**입니다.
+
+==== 일상 비유: 캠퍼스 바닥의 점들이 던지는 투표
+
+복도 바닥에 점 100개가 흩어져 있다고 합시다. 각 점은 "나를 지나갈 수 있는 모든 직선 후보"의 투표함에 표를 1장씩 넣습니다.
+노이즈 점들이 던진 표는 투표함 전체에 뿔뿔이 흩어지지만, 실제로 한 직선 위에 놓인 30개의 점은 **정확히 같은 직선 투표함에 30표를 몰아줍니다.**
+결국 표를 가장 많이 받은 투표함(지역 최댓값)을 열면, 그것이 바로 영상 속 직선의 방정식입니다!
+
+==== 왜 ``y = mx + b`` 대신 극좌표 ``ρ = x cos θ + y sin θ``를 쓸까?
+
+직선을 기울기-절편 형태 latexmath:[y = mx + b]로 표현하면 수직선에서 기울기 latexmath:[m \to \infty]가 되어 배열(투표함) 크기를 유한하게 잡을 수 없습니다.
+따라서 허프 변환은 원점에서 직선까지의 수직 거리 latexmath:[\rho]와 법선 각도 latexmath:[\theta \in [0, \pi)]를 사용하는 **극좌표(Hesse normal form)**로 직선을 표현합니다.
+
+[stem]
+++++
+\rho = x \cos\theta + y \sin\theta
+++++
+
+* 이미지 공간의 점 하나 latexmath:[(x_0, y_0)]는 허프 파라미터 공간 latexmath:[(\theta, \rho)]에서 **하나의 사인 곡선**이 됩니다.
+* 이미지 공간에서 한 직선 위에 있는 여러 점들은 허프 공간에서 **모두 단 하나의 교점 latexmath:[(\theta^*, \rho^*)]**에서 만납니다.
+
+==== 작은 숫자 손계산: 3개 점의 허프 투표
+
+직선 latexmath:[x + y = 2] 위에 있는 세 에지 점 latexmath:[P_1=(0, 2)], latexmath:[P_2=(1, 1)], latexmath:[P_3=(2, 0)]이 각도 latexmath:[\theta \in \{0^\circ, 45^\circ, 90^\circ\}]에 대해 어떤 latexmath:[\rho]에 투표하는지 계산해 봅시다.
+
+[cols="2,1,2,1", options="header"]
+|===
+| 점 ``(x, y)`` | ``θ = 0°`` (``cos=1, sin=0``) | ``θ = 45°`` (``cos=sin=0.707``) | ``θ = 90°`` (``cos=0, sin=1``)
+| ``P1 (0, 2)`` | ``ρ = 0.00`` | ``ρ = 1.414`` | ``ρ = 2.00``
+| ``P2 (1, 1)`` | ``ρ = 1.00`` | ``ρ = 1.414`` | ``ρ = 1.00``
+| ``P3 (2, 0)`` | ``ρ = 2.00`` | ``ρ = 1.414`` | ``ρ = 0.00``
+|===
+
+표의 가운데 열을 보십시오. latexmath:[\theta = 45^\circ, \rho \approx 1.414] 칸에 세 점이 만장일치로 **3표**를 몰아주었습니다!
+다른 칸들은 모두 1표씩 분산되었습니다. 누산기 배열 `` ``H`` ``에서 최댓값을 찾으면 곧바로 직선 latexmath:[x\cos 45^\circ + y\sin 45^\circ = \sqrt{2}] (즉 latexmath:[x + y = 2])이 복원됩니다.
+
+==== 원 허프 변환(Circle Hough Transform)으로의 확장
+
+캠퍼스 시계탑의 원형 시계나 동전을 찾으려면 원의 방정식을 사용합니다.
+
+[stem]
+++++
+(x - a)^2 + (y - b)^2 = r^2
+++++
+
+* **반지름 latexmath:[r]을 미리 아는 경우**: 파라미터는 중심 좌표 latexmath:[(a, b)] 두 개뿐이므로 2차원 누산기 배열에 각 에지 점 중심으로 반지름 latexmath:[r]인 원을 그려 투표합니다.
+* **반지름 latexmath:[r]을 모르는 경우**: latexmath:[(a, b, r)]의 3차원 누산기가 필요해 메모리와 연산량이 급증합니다. 이때 캐니 에지에서 이미 구해 둔 **그래디언트 방향 latexmath:[\theta]**를 활용하면, 원의 중심은 반드시 에지 점에서 그래디언트 방향(또는 그 반대 방향) 직선 위에 있으므로 투표 대상을 원 전체에서 단 2개의 점 latexmath:[(x \pm r\cos\theta, y \pm r\sin\theta)]으로 획기적으로 줄일 수 있습니다.
+
+==== 실습 코드 3: NumPy 극좌표 허프 변환으로 직선 2개 검출하기
+
+합성 에지 영상에 수직선(``x = 20``)과 대각선(``x + y = 60``), 그리고 무작위 노이즈 점 40개를 섞은 뒤, 극좌표 허프 변환으로 두 직선을 정확히 찾아내는 스크립트입니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def hough_lines_demo(edge_map: np.ndarray, rho_res: float = 1.0, theta_res_deg: float = 1.0):
+    """이진 에지 맵에서 극좌표 허프 누산기 H와 좌표축을 계산합니다."""
+    H_img, W_img = edge_map.shape
+    diag = np.hypot(H_img, W_img)
+    rhos = np.arange(-diag, diag + rho_res, rho_res)              # shape: (N_rho,)
+    thetas = np.deg2rad(np.arange(0.0, 180.0, theta_res_deg))     # shape: (N_theta,)
+
+    cos_t = np.cos(thetas)  # shape: (N_theta,)
+    sin_t = np.sin(thetas)  # shape: (N_theta,)
+
+    ys, xs = np.nonzero(edge_map)  # 에지 픽셀 좌표, shape: (N_pts,)
+    # 모든 점과 모든 각도에 대한 rho를 한 번에 행렬 연산으로 계산: (N_pts, N_theta)
+    rho_vals = xs[:, None] * cos_t[None, :] + ys[:, None] * sin_t[None, :]
+    rho_idx = np.round((rho_vals - rhos[0]) / rho_res).astype(np.int64)
+
+    acc = np.zeros((len(rhos), len(thetas)), dtype=np.int64)
+    # 벡터화 누적 투표
+    theta_idx = np.broadcast_to(np.arange(len(thetas)), rho_idx.shape)
+    valid = (rho_idx >= 0) & (rho_idx < len(rhos))
+    np.add.at(acc, (rho_idx[valid], theta_idx[valid]), 1)
+    return acc, rhos, thetas
+
+
+def find_top_peaks(acc: np.ndarray, num_peaks: int = 2, suppress_radius: int = 5):
+    """누산기에서 비최대 억제(주변 지우기)로 상위 피크를 추출합니다."""
+    work = acc.copy()
+    peaks = []
+    for _ in range(num_peaks):
+        idx = np.unravel_index(np.argmax(work), work.shape)
+        votes = int(work[idx])
+        peaks.append((idx[0], idx[1], votes))
+        r0, c0 = idx
+        r_lo, r_hi = max(0, r0 - suppress_radius), min(work.shape[0], r0 + suppress_radius + 1)
+        c_lo, c_hi = max(0, c0 - suppress_radius), min(work.shape[1], c0 + suppress_radius + 1)
+        work[r_lo:r_hi, c_lo:c_hi] = 0
+    return peaks
+
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(42)
+    edge_map = np.zeros((64, 64), dtype=np.uint8)
+
+    # 직선 1: 수직선 x = 20 (theta = 0 deg, rho = 20.0)
+    edge_map[5:59, 20] = 1
+    # 직선 2: 대각선 x + y = 60 (theta = 45 deg, rho = 60 / sqrt(2) ≈ 42.43)
+    for x in range(5, 56):
+        y = 60 - x
+        if 0 <= y < 64:
+            edge_map[y, x] = 1
+    # 무작위 노이즈 점 40개 추가
+    ny = rng.integers(0, 64, size=40)
+    nx = rng.integers(0, 64, size=40)
+    edge_map[ny, nx] = 1
+
+    acc, rhos, thetas = hough_lines_demo(edge_map, rho_res=1.0, theta_res_deg=1.0)
+    peaks = find_top_peaks(acc, num_peaks=2, suppress_radius=6)
+
+    print("=== 허프 변환 상위 2개 직선 검출 결과 ===")
+    detected = []
+    for rank, (ri, ti, votes) in enumerate(peaks, start=1):
+        rho_est = rhos[ri]
+        theta_deg = np.rad2deg(thetas[ti])
+        detected.append((rho_est, theta_deg))
+        print(f"Rank {rank}: rho={rho_est:6.2f}, theta={theta_deg:5.1f} deg, votes={votes}")
+
+    # 정답 직선 (rho=20, theta=0)과 (rho=42.43, theta=45) 검출 검증
+    has_vertical = any(abs(r - 20.0) <= 1.5 and (t <= 2.0 or t >= 178.0) for r, t in detected)
+    has_diag = any(abs(r - 42.43) <= 1.5 and abs(t - 45.0) <= 2.0 for r, t in detected)
+    assert has_vertical and has_diag, f"기대한 직선을 찾지 못했습니다: {detected}"
+    print("검증 성공: 노이즈 속에서도 두 직선을 정확히 복원했습니다.")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+----
+=== 허프 변환 상위 2개 직선 검출 결과 ===
+Rank 1: rho= 20.49, theta=  0.0 deg, votes=55
+Rank 2: rho= 42.49, theta= 45.0 deg, votes=51
+검증 성공: 노이즈 속에서도 두 직선을 정확히 복원했습니다.
+----
+* 노이즈 점이 40개나 섞여 있어도, 실제 직선 위 픽셀 50여 개가 한 표씩 모아 압도적인 최댓값(55표, 51표)을 형성합니다.
+* ``rho`` 오차는 격자 해상도 ``rho_res = 1.0`` 이내이며, ``theta``는 정확히 ``0.0°``와 ``45.0°``로 복원됩니다.
+
+=== 요약 및 자가 점검
+
+[cols="2,4,3", options="header"]
+|===
+| 핵심 개념 | 원리 요약 | 실전 활용
+| 에일리어싱과 다운샘플링 | 나이퀴스트 조건(latexmath:[f_s \ge 2 f_{\max}]) 위반 시 고주파가 저주파로 왜곡됨. 블러 후 축소 필수. | 썸네일 생성, 피라미드 구축
+| 가우시안·라플라시안 피라미드 | 저주파 누적(가우시안)과 스케일별 잔차(라플라시안)로 분해하며 100% 무손실 복원 가능. | 다중 스케일 탐색, 이미지 블렌딩
+| 2D FFT와 합성곱 정리 | 공간 영역 합성곱 = 주파수 영역 원소별 곱셈. 가우시안 필터는 링잉이 없음. | 대용량 커널 필터링, 주기 노이즈 제거
+| 캐니 에지와 허프 변환 | NMS로 1픽셀 에지를 뽑고, 극좌표 latexmath:[\rho = x\cos\theta + y\sin\theta] 투표로 직선 검출. | 차선 인식, 건물 구조선·원 검출
+|===
+
+.Active Output & Ultralearning Check
+****
+**1. 손으로 풀어보는 확인 문제**
+
+* **Q1 (에일리어싱)**: 1차원 신호 `` ``[10, 90, 10, 90]`` ``을 사전 블러 없이 2배 서브샘플링하면 어떤 신호가 되며, 왜 이 현상이 문제가 되는지 한 문장으로 설명해 보세요.
+* **Q2 (허프 변환)**: 두 점 latexmath:[(0, 4)]와 latexmath:[(4, 4)]를 지나는 수평선의 극좌표 파라미터 latexmath:[(\rho, \theta)]는 얼마일까요?
+* **Q3 (캐니 NMS)**: 어느 픽셀의 소벨 그래디언트가 latexmath:[I_x = 0, I_y = 30]입니다. 이 픽셀에서 비최대 억제를 수행할 때 비교해야 할 두 이웃은 '좌·우'일까요, '상·하'일까요?
+
+**2. 힌트 및 정답 확인**
+
+* **A1**: 짝수 인덱스만 뽑으면 `` ``[10, 10]`` ``(또는 홀수는 `` ``[90, 90]`` ``)이 되어 원래의 고주파 진동이 사라지고 0Hz 상수 신호로 왜곡(에일리어싱)됩니다.
+* **A2**: 수평선 latexmath:[y = 4]는 법선 각도가 latexmath:[\theta = 90^\circ]이고 원점과의 수직 거리가 latexmath:[\rho = 4]입니다 (latexmath:[x\cos 90^\circ + y\sin 90^\circ = 4]).
+* **A3**: latexmath:[I_y = 30]이므로 그래디언트 방향이 수직(latexmath:[90^\circ])입니다. 따라서 에지(수평선)를 가로지르는 **상·하** 두 이웃과 비교해야 합니다.
+
+**3. 다음 단계 연결**
+
+* 이제 이 장에서 배운 가우시안 필터, 소벨 그래디언트, 비최대 억제, 극좌표 허프 변환을 하나로 묶어 <<lab-pa1>>에서 완전한 직선 검출 파이프라인으로 구현해 볼 수 있습니다.
+* 그 전에 <<ch-03-corners-descriptors>>로 넘어가면, 직선보다 더 정밀한 2차원 기준점인 **코너(Corner)**와 **SIFT 특징 서술자**를 배우게 됩니다.
+****

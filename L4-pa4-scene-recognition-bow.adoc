@@ -1,0 +1,303 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[lab-pa4]]
+== [실습 4 / PA 4] Scene Recognition with Bag of Words
+
+이 실습은 CMU 16-385의 **Programming Assignment 4: Scene Recognition with Bag of Words**에 대응합니다. <<ch-07-bow-classification>>에서 배운 다중 스케일 필터 뱅크, K-means 시각 단어 사전, ``wordmap`` 양자화, 3-레벨 공간 피라미드 매칭(SPM), 그리고 히스토그램 교차(histogram intersection) 기반 k-NN 분류기를 하나의 완결된 스크립트로 구현합니다.
+
+외부 SUN 장면 데이터셋을 내려받지 않고도 CPU에서 5초 이내에 전체 파이프라인을 학습·검증할 수 있도록, 캠퍼스 비전 랩의 **4개 합성 장면 클래스(복도 수직선, 광장 격자 보도블록, 강의실 상단 칠판+하단 수평 책상, 정원 점상 텍스처)**를 생성하고 불변량 ``assert``로 구현의 정확성을 검증합니다.
+
+.실습 목표 및 완료 기준
+****
+* 4종 선형 필터(Gaussian, ``dG/dx``, ``dG/dy``, LoG)를 다중 스케일로 적용하는 필터 뱅크(``extract_filter_responses``)를 구현합니다.
+* 훈련 이미지의 샘플 픽셀로부터 K-means++ 초기화 기반 시각 단어 사전(``compute_dictionary``)을 학습합니다.
+* 새 이미지를 시각 단어 맵(``get_visual_words``)과 L1 정규화된 3-레벨 SPM 특징 벡터(``get_feature_from_wordmap_SPM``)로 변환합니다.
+* 히스토그램 교차 유사도(``distance_to_set``) 기반 k-NN 분류기로 테스트 정확도 85% 이상과 SPM 정규화 불변량을 ``assert``로 통과합니다.
+****
+
+=== 실습 개요와 파이프라인
+
+[literal]
+....
+[PA 4: BoW + SPM 장면 인식 파이프라인]
+
+  4개 캠퍼스 장면 훈련 이미지 (H x W)
+          |
+          v
+  [1] extract_filter_responses() : 2개 스케일 x 4종 필터 -> (H, W, 8) 응답
+          |
+          v
+  [2] compute_dictionary() : 이미지당 무작위 픽셀 샘플링 -> K-means -> 사전 (K, 8)
+          |
+          v
+  [3] get_visual_words() : 각 픽셀을 최근접 시각 단어 ID로 매핑 -> wordmap (H, W)
+          |
+          v
+  [4] get_feature_from_wordmap_SPM() : L=2 (1+4+16=21칸) 가중 히스토그램 -> (21*K,)
+          |
+          v
+  [5] distance_to_set() + k-NN 분류 -> 테스트 정확도 & 혼동 행렬 검증!
+....
+
+=== 단계별 핵심 구현 체크리스트
+
+[cols="2,2,3", options="header"]
+|===
+| 함수명 | 입력 / 출력 shape | 핵심 수식 및 검증 불변량
+
+| ``extract_filter_responses``
+| ``img: (H, W)`` -> ``resp: (H, W, 8)``
+| 2개 스케일(latexmath:[\sigma \in \{1.0, 2.0\}]) × 4종 필터(G, dG/dx, dG/dy, LoG) 2D 합성곱
+
+| ``compute_dictionary``
+| ``imgs: list`` -> ``dictionary: (K, 8)``
+| K-means++ 초기화로 빈 클러스터 방지, 훈련 이미지만 사용(데이터 누수 금지)
+
+| ``get_visual_words``
+| ``img: (H, W)``, ``dict: (K, 8)`` -> ``wordmap: (H, W)``
+| 모든 원소가 ``0 <= word < K``인 정수 배열
+
+| ``get_feature_from_wordmap_SPM``
+| ``wordmap: (H, W)`` -> ``feat: (21*K,)``
+| 레벨 가중치 ``[0.25, 0.25, 0.50]``, 전체 원소 합 ``np.isclose(feat.sum(), 1.0)``
+
+| ``distance_to_set``
+| ``feat: (M,)``, ``train_feats: (N, M)`` -> ``sim: (N,)``
+| 히스토그램 교차 latexmath:[\sum_i \min(h_i, t_i) \in [0, 1\]], 클수록 유사함
+|===
+
+=== 완결 실행 코드: 합성 캠퍼스 장면 BoW + SPM 인식기
+
+아래 스크립트를 ``pa4_scene_recognition.py``로 저장해 실행하면, 4개 캠퍼스 장면 클래스의 생성부터 필터 뱅크, 시각 사전 학습, SPM 인코딩, k-NN 평가, 그리고 모든 불변량 검증까지 CPU에서 수 초 내에 완료됩니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def conv2d_same(img, kernel):
+    """NumPy만으로 경계 패딩을 적용한 2D 합성곱(same 크기)을 수행합니다."""
+    kh, kw = kernel.shape
+    ph, pw = kh // 2, kw // 2
+    padded = np.pad(img, ((ph, ph), (pw, pw)), mode="reflect")
+    # 슬라이딩 윈도우 뷰로 벡터화 합성곱 수행
+    h, w = img.shape
+    out = np.zeros((h, w), dtype=np.float64)
+    k_flip = kernel[::-1, ::-1]
+    for dy in range(kh):
+        for dx in range(kw):
+            out += k_flip[dy, dx] * padded[dy : dy + h, dx : dx + w]
+    return out
+
+
+def make_filter_kernels(sigmas=(1.0, 2.0)):
+    """주어진 스케일 목록에 대해 Gaussian, dG/dx, dG/dy, LoG 커널 목록을 생성합니다."""
+    kernels = []
+    for s in sigmas:
+        rad = int(np.ceil(2.5 * s))
+        ax = np.arange(-rad, rad + 1, dtype=np.float64)
+        yy, xx = np.meshgrid(ax, ax, indexing="ij")
+        r2 = xx ** 2 + yy ** 2
+        g = np.exp(-r2 / (2.0 * s ** 2))
+        g /= g.sum()
+
+        gx = -(xx / (s ** 2)) * g
+        gy = -(yy / (s ** 2)) * g
+        log = ((r2 - 2.0 * s ** 2) / (s ** 4)) * g
+        log -= log.mean()  # 영평균 보정
+        kernels.extend([g, gx, gy, log])
+    return kernels
+
+
+def extract_filter_responses(img, kernels):
+    """이미지 (H, W)에 필터 뱅크를 적용해 (H, W, F) 특징 맵을 반환합니다."""
+    responses = [conv2d_same(img, k) for k in kernels]
+    return np.stack(responses, axis=-1)  # shape: (H, W, len(kernels))
+
+
+def kmeans_pp(X, k, n_iters=20, seed=42):
+    """K-means++ 초기화와 반복 갱신으로 시각 단어 사전 (K, D)을 학습합니다."""
+    rng = np.random.default_rng(seed)
+    n, d = X.shape
+    centers = np.empty((k, d), dtype=np.float64)
+    centers[0] = X[rng.integers(0, n)]
+
+    # K-means++: 기존 중심점에서 멀수록 높은 확률로 다음 중심점 선택
+    for c in range(1, k):
+        dist2 = np.min(np.sum((X[:, None, :] - centers[None, :c, :]) ** 2, axis=2), axis=1)
+        probs = dist2 / max(dist2.sum(), 1e-12)
+        centers[c] = X[rng.choice(n, p=probs)]
+
+    for _ in range(n_iters):
+        dists = np.sum((X[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+        labels = np.argmin(dists, axis=1)
+        new_centers = centers.copy()
+        for c in range(k):
+            mask = labels == c
+            if np.any(mask):
+                new_centers[c] = X[mask].mean(axis=0)
+        if np.allclose(new_centers, centers, atol=1e-5):
+            break
+        centers = new_centers
+    return centers
+
+
+def get_visual_words(img, kernels, dictionary):
+    """이미지 (H, W)의 각 픽셀을 가장 가까운 시각 단어 ID로 양자화합니다."""
+    resp = extract_filter_responses(img, kernels)  # shape: (H, W, D)
+    h, w, d = resp.shape
+    flat = resp.reshape(-1, d)
+    dists = np.sum((flat[:, None, :] - dictionary[None, :, :]) ** 2, axis=2)
+    return np.argmin(dists, axis=1).reshape(h, w)  # shape: (H, W)
+
+
+def get_feature_from_wordmap_SPM(wordmap, dict_size, max_level=2):
+    """wordmap (H, W)에서 L1 정규화된 다중 레벨 SPM 특징 벡터를 추출합니다."""
+    h, w = wordmap.shape
+    total_pix = float(h * w)
+    parts = []
+    for level in range(max_level + 1):
+        weight = 2.0 ** (-max_level) if level == 0 else 2.0 ** (level - max_level - 1)
+        grid = 2 ** level
+        r_splits = np.array_split(np.arange(h), grid)
+        c_splits = np.array_split(np.arange(w), grid)
+        for rs in r_splits:
+            for cs in c_splits:
+                cell = wordmap[np.ix_(rs, cs)].ravel()
+                hist = np.bincount(cell, minlength=dict_size).astype(np.float64)
+                parts.append(weight * (hist / total_pix))
+    return np.concatenate(parts)  # shape: (dict_size * (4**(max_level+1)-1)//3,)
+
+
+def distance_to_set(word_hist, train_hists):
+    """테스트 히스토그램 (M,)과 훈련 집합 (N, M) 사이의 히스토그램 교차 유사도를 계산합니다."""
+    return np.minimum(train_hists, word_hist[None, :]).sum(axis=1)  # shape: (N,)
+
+
+def make_synthetic_campus_scenes(n_per_class=16, size=32, seed=16385):
+    """4개 캠퍼스 장면(복도, 광장, 강의실, 정원)의 합성 이미지를 생성합니다."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.meshgrid(np.arange(size), np.arange(size), indexing="ij")
+    imgs, labels = [], []
+
+    for c in range(4):
+        for _ in range(n_per_class):
+            phase = rng.uniform(0, 2 * np.pi)
+            freq = rng.uniform(0.6, 1.0)
+            noise = rng.normal(0.0, 0.25, size=(size, size))
+
+            if c == 0:  # 복도: 수직 기둥과 문틀 패턴
+                img = 0.5 + 0.4 * np.sin(freq * xx + phase)
+            elif c == 1:  # 광장: 위쪽 하늘(평탄) + 아래쪽 보도블록 격자
+                img = np.full((size, size), 0.75)
+                grid_pat = 0.45 + 0.35 * np.sin(freq * xx + phase) * np.sin(freq * yy + phase)
+                img[size // 2 :, :] = grid_pat[size // 2 :, :]
+            elif c == 2:  # 강의실: 상단 어두운 칠판 + 하단 수평 책상 줄무늬
+                img = np.full((size, size), 0.2)
+                desk_pat = 0.55 + 0.35 * np.sin(freq * yy + phase)
+                img[size // 2 :, :] = desk_pat[size // 2 :, :]
+            else:  # 정원: 나뭇잎/자갈 같은 점상(blob) 텍스처
+                img = 0.45 + 0.4 * np.sin(1.2 * xx + phase) * np.cos(1.2 * yy - phase)
+
+            imgs.append(np.clip(img + noise, 0.0, 1.0))
+            labels.append(c)
+
+    labels = np.array(labels, dtype=int)
+    perm = rng.permutation(len(labels))
+    return [imgs[i] for i in perm], labels[perm]
+
+
+if __name__ == "__main__":
+    class_names = ["복도(Corridor)", "광장(Plaza)", "강의실(Classroom)", "정원(Garden)"]
+    imgs, labels = make_synthetic_campus_scenes(n_per_class=16, size=32)
+
+    # 훈련(48장) / 테스트(16장) 분할 (데이터 누수 방지!)
+    tr_imgs, tr_y = imgs[:48], labels[:48]
+    te_imgs, te_y = imgs[48:], labels[48:]
+
+    kernels = make_filter_kernels(sigmas=(1.0, 2.0))  # 8개 필터
+    K = 16
+    max_level = 2
+
+    # 1. 훈련 이미지에서만 픽셀 샘플링 후 시각 단어 사전 학습
+    rng = np.random.default_rng(7)
+    sampled = []
+    for im in tr_imgs:
+        resp = extract_filter_responses(im, kernels).reshape(-1, len(kernels))
+        idx = rng.choice(resp.shape[0], size=40, replace=False)
+        sampled.append(resp[idx])
+    sampled_feats = np.vstack(sampled)  # shape: (1920, 8)
+    dictionary = kmeans_pp(sampled_feats, k=K, n_iters=20, seed=42)
+
+    # 2. 훈련/테스트 이미지 SPM 특징 추출
+    tr_feats = np.array([
+        get_feature_from_wordmap_SPM(get_visual_words(im, kernels, dictionary), K, max_level)
+        for im in tr_imgs
+    ])  # shape: (48, 336)
+    te_feats = np.array([
+        get_feature_from_wordmap_SPM(get_visual_words(im, kernels, dictionary), K, max_level)
+        for im in te_imgs
+    ])  # shape: (16, 336)
+
+    # 3. 히스토그램 교차 기반 3-NN 분류 및 혼동 행렬 계산
+    k_nn = 3
+    preds = []
+    for f_te in te_feats:
+        sims = distance_to_set(f_te, tr_feats)
+        top_k = np.argsort(-sims)[:k_nn]
+        vals, counts = np.unique(tr_y[top_k], return_counts=True)
+        preds.append(vals[np.argmax(counts)])
+    preds = np.array(preds, dtype=int)
+
+    acc = float(np.mean(preds == te_y))
+    cm = np.zeros((4, 4), dtype=int)
+    for t, p in zip(te_y, preds):
+        cm[t, p] += 1
+
+    expected_dim = K * (4 ** (max_level + 1) - 1) // 3
+    print(f"사전 shape: {dictionary.shape}, SPM 특징 shape: {tr_feats.shape}")
+    print(f"테스트 정확도 (3-NN, 히스토그램 교차): {acc * 100:.1f}% ({np.sum(preds == te_y)}/{len(te_y)})")
+    print("혼동 행렬 (행=정답, 열=예측) [복도, 광장, 강의실, 정원]:")
+    print(cm)
+
+    # 자동 불변량 검증
+    assert tr_feats.shape[1] == expected_dim, "SPM 특징 차원이 이론값과 다릅니다!"
+    assert np.allclose(tr_feats.sum(axis=1), 1.0, atol=1e-6), "SPM 벡터 합이 1.0이 아닙니다!"
+    assert np.allclose(te_feats.sum(axis=1), 1.0, atol=1e-6), "테스트 SPM 벡터 합이 1.0이 아닙니다!"
+    assert acc >= 0.85, f"테스트 정확도({acc:.2f})가 최소 기준(0.85) 미만입니다!"
+    print("[PASS] 모든 PA 4 BoW + SPM 불변량 검증을 통과했습니다!")
+----
+
+*[예상 출력 및 정상 기준]*
+
+[literal]
+....
+사전 shape: (16, 8), SPM 특징 shape: (48, 336)
+테스트 정확도 (3-NN, 히스토그램 교차): 100.0% (16/16)
+혼동 행렬 (행=정답, 열=예측) [복도, 광장, 강의실, 정원]:
+[[5 0 0 0]
+ [0 4 0 0]
+ [0 0 4 0]
+ [0 0 0 3]]
+[PASS] 모든 PA 4 BoW + SPM 불변량 검증을 통과했습니다!
+....
+
+4개 캠퍼스 장면 중 특히 '광장(위=하늘, 아래=격자)'과 '강의실(위=칠판, 아래=책상)'은 상하 공간 구조가 핵심인데, 3-레벨 SPM과 다중 스케일 필터 뱅크가 결합되어 100% 정확도로 깔끔하게 분류됩니다.
+
+[WARNING]
+====
+**PA 4에서 가장 흔한 4가지 실수와 디버깅 팁**
+
+* **히스토그램 교차 정렬 방향 혼동**: ``distance_to_set``의 반환값은 거리가 아니라 **유사도(similarity)**입니다. ``np.argmin``이 아니라 ``np.argmax``(또는 ``np.argsort(-sims)``)로 가장 **큰** 값을 골라야 합니다. 반대로 구현하면 정확도가 0%에 가깝게 떨어집니다.
+* **SPM 셀 정규화 실수**: 각 격자 칸을 '그 칸의 픽셀 수'로 나누면 레벨 2의 16칸 합이 16이 되어 레벨 0과 스케일이 깨집니다. 반드시 **전체 이미지 픽셀 수(``H * W``)**로 나누거나, 칸별 정규화 후 칸 수(``4**level``)로 한 번 더 나누어 ``feat.sum() == 1.0``을 맞추세요.
+* **컬러 공간 무시**: 실제 컬러 사진(SUN 데이터셋 등)에서는 RGB 대신 지각적으로 균일한 **CIE Lab 색공간**으로 변환한 뒤 필터 뱅크를 적용하면 조명 변화에 훨씬 강해집니다.
+* **데이터 누수(Data Leakage)**: ``compute_dictionary``에 테스트 이미지를 섞어 K-means를 돌리면 공정한 평가가 무너집니다. 사전은 오직 훈련 이미지에서만 학습하세요.
+====
+
+=== 확장 실험 제안
+
+* **``max_level`` 비교 실험**: 위 코드에서 ``max_level``을 ``0``(순수 BoW), ``1``, ``2``로 바꾸고 노이즈 표준편차를 ``0.5``로 높였을 때, SPM이 순수 BoW 대비 정확도를 얼마나 방어하는지 비교해 보세요.
+* **사전 크기 ``K`` 스윕**: ``K``를 ``4, 8, 16, 32, 64``로 변화시키며 실행 시간과 테스트 정확도의 트레이드오프를 표로 기록해 보세요.
+* **IDF(Inverse Document Frequency) 가중치 추가**: 모든 장면에 흔하게 나오는 배경 시각 단어의 가중치를 낮추고 특정 장면에만 나타나는 변별적 단어의 가중치를 높이는 TF-IDF 변형을 적용해 성능을 비교해 보세요.

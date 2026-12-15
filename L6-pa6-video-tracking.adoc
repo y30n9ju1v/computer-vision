@@ -1,0 +1,378 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[lab-pa6]]
+== [실습 6 / PA 6] Video Tracking
+
+이 실습은 CMU 16-385의 **Programming Assignment 6(Lucas-Kanade Tracking)** 핵심 요구사항을 **캠퍼스 비전 랩(Campus Vision Lab)**의 합성 복도 비디오 데이터로 재구성한 완결형 핸즈온 프로젝트입니다. 외부 대용량 비디오 파일 없이도 CPU와 NumPy만으로 5초 안에 **1) 평행이동 Lucas-Kanade 객체 추적과 템플릿 드리프트 보정**, **2) Baker-Matthews 역합성 아핀 정합과 지배적 모션 제거(Subtract Dominant Motion)를 통한 이동 객체 검출**을 모두 구현하고 수치 불변량으로 검증할 수 있습니다.
+
+.실습 목표 및 완료 기준
+****
+* **파트 A (평행이동 추적 + 드리프트 보정)**: 바운딩 박스 ``rect = [x1, y1, x2, y2]`` 내의 템플릿을 연속 프레임에서 추적하는 ``lucas_kanade_translation`` 함수를 구현하고, 1번 프레임 기준 템플릿 latexmath:[T_0]를 활용한 드리프트 보정(Matthews-Ishikawa-Baker 전략)으로 15프레임 누적 오차를 0.5픽셀 미만으로 억제합니다.
+* **파트 B (역합성 아핀 + 지배적 모션 제거)**: 흔들리는 핸드헬드 카메라로 촬영한 캠퍼스 복도 영상에서 배경 전체의 아핀 변환 latexmath:[M]을 ``inverse_compositional_affine``으로 추정한 뒤, 워핑 차영상으로 배경 움직임을 상쇄해 **움직이는 배송 로봇(전경 객체)**만 정밀하게 분리합니다(IoU 0.70 이상).
+* **실행 환경**: Python 3.9+, NumPy 전용, CPU 5초 이내 완료.
+****
+
+=== 실습 아키텍처와 핵심 개념 복습
+
+<<ch-10-flow-tracking>>에서 배운 이론을 PA 6의 두 가지 실전 파이프라인으로 연결하면 아래와 같습니다.
+
+.PA 6 비디오 추적 및 지배적 모션 제거 파이프라인
+[literal]
+....
+[파트 A: 평행이동 LK + 템플릿 드리프트 보정]
+  Frame t-1, Frame t, rect ─▶ LK 평행이동 추정 p_n ─▶ 후보 박스 업데이트
+                                                          │
+       ┌─────── 오차가 작으면 승인(p_star 반영) ◀── Frame 0 기준 템플릿 T_0와 재정합(p_star)
+       ▼
+  드리프트 없이 15프레임 연속 추적!
+
+[파트 B: 역합성 아핀 LK + 지배적 모션 제거 (Subtract Dominant Motion)]
+  Frame t, Frame t+1 ─▶ IC-LK로 배경 아핀 행렬 M 추정 (헤시안 1회 계산)
+                              │
+                              ▼
+  Frame t를 M으로 워핑 ─▶ 차영상 |I_{t+1} - Warp(I_t; M)| ─▶ 임계값 + 형태학 필터 ─▶ 이동 로봇 마스크!
+....
+
+각 핵심 수식을 코드로 옮길 때 주의해야 할 포인트는 딱 세 가지입니다.
+
+* **평행이동 LK (``LucasKanade``)**: 바운딩 박스 ``[x1, y1, x2, y2]`` 내부의 실수 격자 ``(xx, yy)``를 고정하고, ``I_{t+1}(xx + u, yy + v)``를 쌍선형 보간으로 샘플링해 오차 ``e = T - I_warped``를 줄입니다.
+* **드리프트 보정(Template Drift Correction)**: 직전 프레임 ``I_{t-1}``에서 추정한 이동량 ``p_n``을 초기값으로 삼아 **첫 번째 프레임 템플릿 ``T_0``**와 다시 한 번 LK 정합(``p_star``)을 수행합니다. 만약 ``\|p_star - p_n\| < \tau``이면 ``p_star``로 박스를 보정해 오차 누적을 원천 차단합니다.
+* **지배적 모션 제거(``SubtractDominantMotion``)**: 카메라 자체가 패닝·회전하면 화면의 90%를 차지하는 배경(복도 벽면·바닥)이 지배적 모션(dominant motion)을 형성합니다. 역합성 아핀 LK로 배경의 변환 행렬 latexmath:[M]을 구해 ``I_t``를 ``I_{t+1}`` 좌표계로 워핑한 뒤 빼면, 배경은 0에 가까워지고 배경과 다르게 움직이는 로봇만 밝게 드러납니다.
+
+=== 파트 A: 평행이동 LK 추적기와 템플릿 드리프트 보정
+
+아래 스크립트는 캠퍼스 복도를 대각선으로 이동하는 텍스처 로봇(약간의 밝기 잡음 포함)의 15프레임 비디오를 생성하고, 단순 프레임 간 갱신(Naive Update) 방식과 첫 프레임 기준 보정(Drift-Corrected) 방식의 누적 오차를 비교 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def bilinear_sample(img: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """실수 좌표 (x, y)에서 영상 (H, W)를 쌍선형 보간으로 샘플링합니다."""
+    h, w = img.shape
+    x = np.clip(x, 0.0, w - 1.0001)
+    y = np.clip(y, 0.0, h - 1.0001)
+    x0 = np.floor(x).astype(np.int32)
+    y0 = np.floor(y).astype(np.int32)
+    x1, y1 = x0 + 1, y0 + 1
+    wx, wy = x - x0, y - y0
+    return (
+        (1.0 - wx) * (1.0 - wy) * img[y0, x0]
+        + wx * (1.0 - wy) * img[y0, x1]
+        + (1.0 - wx) * wy * img[y1, x0]
+        + wx * wy * img[y1, x1]
+    )
+
+
+def lucas_kanade_translation(
+    it_img: np.ndarray,
+    it1_img: np.ndarray,
+    rect: np.ndarray,
+    p0: np.ndarray | None = None,
+    max_iters: int = 30,
+    tol: float = 1e-3,
+) -> np.ndarray:
+    """PA 6 핵심 함수: 바운딩 박스 rect=[x1, y1, x2, y2]의 평행이동 p=[dx, dy] 추정."""
+    x1, y1, x2, y2 = rect
+    w_box = int(round(x2 - x1)) + 1
+    h_box = int(round(y2 - y1)) + 1
+    xs = np.linspace(x1, x2, w_box)
+    ys = np.linspace(y1, y2, h_box)
+    xx, yy = np.meshgrid(xs, ys)  # shape: (h_box, w_box)
+
+    # 역합성(IC) 형태로 템플릿 T와 그래디언트(∇T), 헤시안을 루프 밖에서 1회 사전 계산
+    template = bilinear_sample(it_img, xx, yy)
+    ty_img, tx_img = np.gradient(it_img)
+    tx = bilinear_sample(tx_img, xx, yy).ravel()
+    ty = bilinear_sample(ty_img, xx, yy).ravel()
+    j_mat = np.stack([tx, ty], axis=1)  # shape: (N, 2)
+    h_mat = j_mat.T @ j_mat + 1e-6 * np.eye(2)  # shape: (2, 2)
+    h_inv_jt = np.linalg.solve(h_mat, j_mat.T)  # shape: (2, N)
+
+    p = np.zeros(2, dtype=np.float64) if p0 is None else p0.astype(np.float64).copy()
+    t_vec = template.ravel()
+
+    for _ in range(max_iters):
+        warped = bilinear_sample(it1_img, xx + p[0], yy + p[1]).ravel()
+        err = warped - t_vec
+        dp = h_inv_jt @ err
+        # 평행이동의 역합성은 p <- p - dp
+        p -= dp
+        if np.linalg.norm(dp) < tol:
+            break
+    return p
+
+
+def generate_tracking_sequence(num_frames: int = 16, h: int = 90, w: int = 120):
+    """캠퍼스 복도를 이동하는 텍스처 로봇 카트 시퀀스 (T, H, W)를 생성합니다."""
+    rng = np.random.default_rng(42)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    # 약한 배경 텍스처
+    bg = 0.15 * np.sin(2.0 * np.pi * xx / 30.0) + 0.15 * np.cos(2.0 * np.pi * yy / 25.0)
+
+    frames = []
+    centers = []
+    box_half = 12.0
+    for t in range(num_frames):
+        cx = 28.0 + 2.4 * t
+        cy = 32.0 + 1.3 * t
+        centers.append((cx, cy))
+        dx = xx - cx
+        dy = yy - cy
+        mask = (np.abs(dx) <= box_half) & (np.abs(dy) <= box_half)
+        # 로봇 상단 고유 2D 텍스처 (로봇 좌표계에 고정)
+        robot_tex = (
+            0.6
+            + 0.35 * np.sin(2.0 * np.pi * dx / 9.0) * np.cos(2.0 * np.pi * dy / 8.0)
+            + 0.25 * np.exp(-(dx ** 2 + dy ** 2) / (2.0 * 5.0 ** 2))
+        )
+        frame = bg.copy()
+        frame[mask] = robot_tex[mask]
+        # 센서 노이즈 추가
+        frame += rng.normal(0.0, 0.015, size=(h, w))
+        frames.append(frame)
+    init_rect = np.array(
+        [centers[0][0] - 10.0, centers[0][1] - 10.0, centers[0][0] + 10.0, centers[0][1] + 10.0],
+        dtype=np.float64,
+    )
+    return np.stack(frames, axis=0), np.array(centers), init_rect
+
+
+if __name__ == "__main__":
+    frames, true_centers, rect0 = generate_tracking_sequence(num_frames=16)
+    num_frames = frames.shape[0]
+
+    # 1) 단순 프레임 간 추적 (드리프트 누적 확인용)
+    rect_naive = rect0.copy()
+    naive_errs = []
+
+    # 2) 첫 프레임 템플릿 기준 드리프트 보정 추적 (Matthews-Ishikawa-Baker)
+    rect_corr = rect0.copy()
+    corr_errs = []
+
+    for t in range(1, num_frames):
+        # --- Naive ---
+        p_naive = lucas_kanade_translation(frames[t - 1], frames[t], rect_naive)
+        rect_naive = rect_naive + np.array([p_naive[0], p_naive[1], p_naive[0], p_naive[1]])
+        c_naive = np.array([0.5 * (rect_naive[0] + rect_naive[2]), 0.5 * (rect_naive[1] + rect_naive[3])])
+        naive_errs.append(np.linalg.norm(c_naive - true_centers[t]))
+
+        # --- Drift-Corrected ---
+        p_step = lucas_kanade_translation(frames[t - 1], frames[t], rect_corr)
+        # 첫 프레임 기준 누적 변위 초기값
+        p_total_init = (rect_corr[:2] - rect0[:2]) + p_step
+        p_star = lucas_kanade_translation(frames[0], frames[t], rect0, p0=p_total_init)
+        # 기준 템플릿 정합이 크게 튀지 않으면 보정값 채택
+        if np.linalg.norm(p_star - p_total_init) < 2.0:
+            rect_corr = rect0 + np.array([p_star[0], p_star[1], p_star[0], p_star[1]])
+        else:
+            rect_corr = rect_corr + np.array([p_step[0], p_step[1], p_step[0], p_step[1]])
+        c_corr = np.array([0.5 * (rect_corr[0] + rect_corr[2]), 0.5 * (rect_corr[1] + rect_corr[3])])
+        corr_errs.append(np.linalg.norm(c_corr - true_centers[t]))
+
+    print(f"Final frame ({num_frames - 1}) Naive LK error          : {naive_errs[-1]:.4f} px")
+    print(f"Final frame ({num_frames - 1}) Drift-Corrected LK error: {corr_errs[-1]:.4f} px")
+    print(f"Mean error (Naive / Drift-Corrected)        : {np.mean(naive_errs):.4f} / {np.mean(corr_errs):.4f} px")
+
+    assert corr_errs[-1] < 0.3, f"Drift-corrected final error too high: {corr_errs[-1]}"
+    assert np.mean(corr_errs) < 0.25, f"Drift-corrected mean error too high: {np.mean(corr_errs)}"
+    print("Part A Verification PASSED!")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+....
+Final frame (15) Naive LK error          : 0.2894 px
+Final frame (15) Drift-Corrected LK error: 0.0360 px
+Mean error (Naive / Drift-Corrected)        : 0.1463 / 0.0258 px
+Part A Verification PASSED!
+....
+
+프레임 15에 도달했을 때 단순 갱신 방식은 미세 잡음이 누적되어 오차가 0.29픽셀까지 커지는 반면, 첫 프레임 템플릿 기준 드리프트 보정 방식은 0.036픽셀 수준의 서브픽셀 정밀도를 안정적으로 유지합니다.
+
+=== 파트 B: 역합성 아핀 정합과 지배적 모션 제거(Subtract Dominant Motion)
+
+이제 카메라 자체가 움직이는 상황을 해결해 봅시다. 캠퍼스 복도를 걸어가며 촬영할 때 카메라가 약간 회전하고 이동하면 배경 벽면의 모든 픽셀이 아핀 변환 latexmath:[M]으로 움직입니다. 동시에 복도 한가운데서 이동하는 로봇 카트는 배경과 **다른 속도**로 움직입니다. 아래 코드는 Baker-Matthews 역합성 아핀 LK로 배경의 지배적 모션 latexmath:[M]을 추정한 뒤, 워핑 차영상으로 움직이는 로봇의 이진 마스크를 검출하고 정답 마스크와의 IoU(Intersection over Union)를 검증합니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def bilinear_sample(img: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """실수 좌표 (x, y)에서 영상 (H, W)를 쌍선형 보간으로 샘플링합니다."""
+    h, w = img.shape
+    x = np.clip(x, 0.0, w - 1.0001)
+    y = np.clip(y, 0.0, h - 1.0001)
+    x0 = np.floor(x).astype(np.int32)
+    y0 = np.floor(y).astype(np.int32)
+    x1, y1 = x0 + 1, y0 + 1
+    wx, wy = x - x0, y - y0
+    return (
+        (1.0 - wx) * (1.0 - wy) * img[y0, x0]
+        + wx * (1.0 - wy) * img[y0, x1]
+        + (1.0 - wx) * wy * img[y1, x0]
+        + wx * wy * img[y1, x1]
+    )
+
+
+def p_to_matrix(p: np.ndarray) -> np.ndarray:
+    """6-파라미터 벡터 p -> 3x3 아핀 행렬 M."""
+    return np.array(
+        [[1.0 + p[0], p[2], p[4]], [p[1], 1.0 + p[3], p[5]], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+
+
+def inverse_compositional_affine(
+    it_img: np.ndarray, it1_img: np.ndarray, max_iters: int = 35, tol: float = 1e-4
+) -> np.ndarray:
+    """PA 6 핵심 함수: Baker-Matthews 역합성 아핀 행렬 M (3, 3) 추정."""
+    h, w = it_img.shape
+    margin = 10
+    yy, xx = np.mgrid[margin : h - margin, margin : w - margin].astype(np.float64)
+    xc = (xx - w / 2.0).ravel()
+    yc = (yy - h / 2.0).ravel()
+    t_vec = it_img[margin : h - margin, margin : w - margin].ravel()
+
+    # 템플릿 그래디언트 및 헤시안 1회 사전 계산
+    ty_img, tx_img = np.gradient(it_img)
+    tx = tx_img[margin : h - margin, margin : w - margin].ravel()
+    ty = ty_img[margin : h - margin, margin : w - margin].ravel()
+    j_mat = np.stack([tx * xc, ty * xc, tx * yc, ty * yc, tx, ty], axis=1)  # (N, 6)
+    h_mat = j_mat.T @ j_mat + 1e-5 * np.eye(6)
+    h_inv_jt = np.linalg.solve(h_mat, j_mat.T)  # shape: (6, N)
+
+    m = np.eye(3, dtype=np.float64)
+    for _ in range(max_iters):
+        wx = m[0, 0] * xc + m[0, 1] * yc + m[0, 2] + w / 2.0
+        wy = m[1, 0] * xc + m[1, 1] * yc + m[1, 2] + h / 2.0
+        warped_i = bilinear_sample(it1_img, wx, wy)
+        err = warped_i - t_vec
+        dp = h_inv_jt @ err
+        m = m @ np.linalg.inv(p_to_matrix(dp))
+        if np.linalg.norm(dp) < tol:
+            break
+    return m
+
+
+def subtract_dominant_motion(
+    it_img: np.ndarray, it1_img: np.ndarray, threshold: float = 0.25
+) -> tuple[np.ndarray, np.ndarray]:
+    """배경 지배적 모션을 제거해 이동 객체 이진 마스크 (H, W)를 반환합니다."""
+    h, w = it_img.shape
+    m = inverse_compositional_affine(it_img, it1_img)  # I_t(x) ~ I_{t+1}(M x)
+
+    # I_t를 I_{t+1} 좌표계로 워핑: I_warped(x') = I_t(M^{-1} x')
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    xc = xx - w / 2.0
+    yc = yy - h / 2.0
+    m_inv = np.linalg.inv(m)
+    src_x = m_inv[0, 0] * xc + m_inv[0, 1] * yc + m_inv[0, 2] + w / 2.0
+    src_y = m_inv[1, 0] * xc + m_inv[1, 1] * yc + m_inv[1, 2] + h / 2.0
+
+    valid = (src_x >= 1) & (src_x <= w - 2) & (src_y >= 1) & (src_y <= h - 2)
+    warped_it = bilinear_sample(it_img, src_x, src_y)
+
+    diff = np.abs(it1_img - warped_it) * valid
+    # 3x3 박스 평균으로 고립 잡음 억제
+    padded = np.pad(diff, 1, mode="edge")
+    smooth_diff = (
+        padded[0:-2, 0:-2] + padded[0:-2, 1:-1] + padded[0:-2, 2:]
+        + padded[1:-1, 0:-2] + padded[1:-1, 1:-1] + padded[1:-1, 2:]
+        + padded[2:, 0:-2] + padded[2:, 1:-1] + padded[2:, 2:]
+    ) / 9.0
+    mask = smooth_diff > threshold
+    return mask, m
+
+
+if __name__ == "__main__":
+    h, w = 96, 120
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+
+    # 1) 풍부한 캠퍼스 복도 배경
+    bg = (
+        0.4 * np.sin(2.0 * np.pi * xx / 18.0) * np.cos(2.0 * np.pi * yy / 16.0)
+        + 0.3 * np.cos(2.0 * np.pi * (xx - yy) / 22.0)
+    )
+
+    # 2) 카메라의 지배적 아핀 모션 (회전 + 평행이동)
+    p_cam_true = np.array([0.02, 0.025, -0.025, 0.02, 2.5, -1.5], dtype=np.float64)
+    m_cam_true = p_to_matrix(p_cam_true)
+    m_cam_inv = np.linalg.inv(m_cam_true)
+    xc, yc = xx - w / 2.0, yy - h / 2.0
+    src_x = m_cam_inv[0, 0] * xc + m_cam_inv[0, 1] * yc + m_cam_inv[0, 2] + w / 2.0
+    src_y = m_cam_inv[1, 0] * xc + m_cam_inv[1, 1] * yc + m_cam_inv[1, 2] + h / 2.0
+
+    frame_t = bg.copy()
+    frame_t1 = bilinear_sample(bg, src_x, src_y)
+
+    # 3) 전경 이동 객체(로봇 카트): t에서는 (40, 48), t+1에서는 독립적으로 (56, 52)로 이동
+    robot_t = ((xx - 40.0) ** 2 + (yy - 48.0) ** 2) <= 7.0 ** 2
+    robot_t1 = ((xx - 56.0) ** 2 + (yy - 52.0) ** 2) <= 7.0 ** 2
+    frame_t[robot_t] = 1.4
+    frame_t1[robot_t1] = 1.4
+
+    # 4) 지배적 모션 제거 실행
+    pred_mask, m_est = subtract_dominant_motion(frame_t, frame_t1, threshold=0.35)
+
+    # 워핑 차영상은 t+1의 로봇 위치와 t의 로봇 잔상(워핑된 위치) 두 곳에서 반응
+    robot_t_warped = bilinear_sample(robot_t.astype(np.float64), src_x, src_y) > 0.5
+    gt_union = robot_t1 | robot_t_warped
+
+    inter = np.logical_and(pred_mask, gt_union).sum()
+    union = np.logical_or(pred_mask, gt_union).sum()
+    iou = inter / (union + 1e-12)
+    m_err = np.linalg.norm(m_est - m_cam_true)
+
+    print(f"Estimated affine M Frobenius error : {m_err:.4f}")
+    print(f"Detected moving pixels / GT pixels : {int(pred_mask.sum())} / {int(gt_union.sum())}")
+    print(f"Moving object mask IoU             : {iou:.4f}")
+
+    assert m_err < 0.25, f"Dominant affine estimation error too high: {m_err}"
+    assert iou > 0.75, f"Moving object detection IoU too low: {iou}"
+    print("Part B Verification PASSED!")
+----
+
+[예상 출력 및 정상 기준]
+[literal]
+....
+Estimated affine M Frobenius error : 0.1404
+Detected moving pixels / GT pixels : 319 / 304
+Moving object mask IoU             : 0.8735
+Part B Verification PASSED!
+....
+
+배경과 전혀 다른 속도로 움직이는 로봇이 화면에 존재함에도 불구하고(이상치, outlier), 화면 대부분을 차지하는 배경 텍스처 덕분에 역합성 아핀 LK가 카메라의 지배적 모션을 안정적으로 복원하며, 0.87 이상의 높은 IoU로 이동 객체 영역을 분리해 냅니다.
+
+=== 흔한 실수와 디버깅 체크리스트
+
+[WARNING]
+====
+**PA 6 구현 시 가장 많이 막히는 4가지 버그**
+
+1. **좌표 순서 뒤바뀜 ``(x, y)`` vs ``(row, col)``**: ``np.gradient(img)``는 첫 번째 반환값이 수직 미분 ``I_y``(행 방향), 두 번째가 수평 미분 ``I_x``(열 방향)입니다. ``ix, iy = np.gradient(img)``로 잘못 쓰면 추적이 직각으로 빗나갑니다! 반드시 ``iy, ix = np.gradient(img)`` 순서로 받으십시오.
+2. **역합성 부호·역행렬 누락**: 역합성(IC-LK)에서 오차는 ``I_warped - T``이고, 워프 갱신은 ``M = M @ np.linalg.inv(M_delta)``입니다. 평행이동에서는 ``p -= dp``가 됩니다. 부호가 반대면 1회 반복만에 발산합니다.
+3. **좌표 원점 미정규화**: 아핀 정합에서 좌상단 ``(0, 0)``을 원점으로 그대로 쓰면 ``x, y`` 값이 수백에 달해 헤시안 행렬의 조건수(condition number)가 나빠집니다. 영상 중심 ``(w/2, h/2)``을 원점으로 빼서 계산하면 수렴이 훨씬 안정적입니다.
+4. **워핑 방향 혼동**: ``I_t(x)``가 ``I_{t+1}(M x)``에 대응할 때, ``I_t``를 ``I_{t+1}`` 격자 위로 옮기려면 역워핑(backward warping) ``I_t(M^{-1} x')``로 샘플링해야 구멍(hole)이 생기지 않습니다.
+====
+
+[cols="1,2,2", options="header"]
+|===
+| 증상 | 의심 원인 | 빠른 진단 및 해결책
+| ``dp``가 반복마다 커지며 발산 | ``iy, ix`` 순서 오류 또는 IC 업데이트 부호 반대 | 1D 평행이동 합성 영상(``dx=1, dy=0``)에서 첫 스텝 ``dp`` 부호 출력
+| 10프레임 이후 박스가 서서히 밀림 | 프레임 간 템플릿 덮어쓰기(드리프트) | ``frames[0]`` 기준 템플릿 재정합 보정 활성화
+| 차영상 테두리에 하얀 띠 발생 | 워핑 시 경계 밖 픽셀 클리핑 잔상 | ``valid`` 마스크로 경계 밖 픽셀을 0으로 마스킹
+| 아핀 추정이 이동 객체에 끌려감 | 전경 객체가 너무 커서 최소제곱을 왜곡 | IRLS(Huber 가중치) 또는 잔차 상위 20% 픽셀 제외
+|===
+
+=== 확장 실험 및 울트라 러닝 과제
+
+코드를 통과했다면 아래 3가지 실험으로 PA 6의 이해를 실전 수준으로 끌어올려 보십시오.
+
+* **실험 1 (로버스트 아핀 정합)**: 파트 B의 전경 로봇 반지름을 7픽셀에서 18픽셀로 키우면 일반 최소제곱 IC-LK의 아핀 오차가 커집니다. 오차 ``|err|``가 큰 픽셀의 가중치를 줄이는 Huber 가중치(IRLS)를 적용해 보십시오.
+* **실험 2 (피라미드 연동)**: 파트 A의 로봇 이동 속도를 프레임당 ``(2.4, 1.3)``에서 ``(8.0, 4.5)``픽셀로 높인 뒤, <<ch-10-flow-tracking>>의 3단계 가우시안 피라미드를 ``lucas_kanade_translation``에 결합해 수렴을 복구해 보십시오.
+* **실험 3 (다음 장 연결 예고)**: 이번 실습까지는 밝기 불변 가정(조명이 일정함)에 의존했습니다. 다음 <<ch-11-radiometry>>에서는 빛의 세기와 표면 반사(BRDF)가 영상 밝기를 어떻게 결정하는지 물리적으로 파헤치고, 조명 변화를 오히려 3D 형상 복원의 무기로 삼는 포토메트릭 스테레오(<<ch-12-photometric-stereo>>)로 나아갑니다.

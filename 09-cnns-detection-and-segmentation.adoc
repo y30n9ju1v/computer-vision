@@ -1,0 +1,442 @@
+ifndef::imagesdir[:imagesdir: images]
+ifndef::stem[:stem: latexmath]
+ifndef::xrefstyle[:xrefstyle: short]
+
+[[ch-09-cnns]]
+== 합성곱 신경망, 객체 탐지, 그리고 세그멘테이션
+
+****
+.이 장의 학습 목표
+* 고해상도 이미지에서 MLP가 겪는 파라미터 폭발 문제를 이해하고, **합성곱 신경망(CNN)**의 두 핵심 원리인 **국소 연결(Local Connectivity)**과 **가중치 공유(Weight Sharing)**를 설명합니다.
+* 커널 크기, 패딩, 스트라이드에 따른 출력 특징맵 크기와 **수용 영역(Receptive Field)**의 확장 과정을 손계산과 코드로 검증합니다.
+* **배치 정규화(Batch Normalization)**, **드롭아웃(Dropout)**, **데이터 증강**, **잔차 연결(Residual Connection)** 등 현대 CNN 학습 기법과 대표 아키텍처(LeNet -> AlexNet -> VGG -> ResNet)의 진화를 파악합니다.
+* 분류를 넘어 컴퓨터 비전의 3대 핵심 과제인 **시맨틱 세그멘테이션(FCN, U-Net, mIoU)**, **객체 탐지(IoU, NMS, Faster R-CNN, YOLO)**, **인스턴스 세그멘테이션(Mask R-CNN)**의 구조와 평가 지표를 구현 수준으로 이해합니다.
+****
+
+앞선 <<ch-08-neural-nets>>에서 다층 퍼셉트론(MLP)으로 비선형 분류기를 만들었습니다. 하지만 우리 **캠퍼스 비전 랩(Campus Vision Lab)**이 다루는 캠퍼스 복도 사진(예: latexmath:[224 \times 224 \times 3] RGB 이미지)을 MLP에 그대로 넣으면 어떻게 될까요?
+
+이미지를 1차원 벡터로 펼치는 순간 입력 차원은 latexmath:[224 \times 224 \times 3 = 150{,}528]이 됩니다. 은닉층 뉴런을 단 1,000개만 두어도 첫 번째 층의 가중치만 **1억 5천만 개**를 넘습니다. 게다가 픽셀을 한 줄로 펴 버리면 "위·아래·좌·우로 이웃한 픽셀"이라는 2차원 공간 구조까지 사라집니다.
+
+이 문제를 해결하는 아이디어는 이미 <<ch-01-filtering>>에서 배운 **합성곱(Convolution)**에 있습니다. 사람이 필터 계수를 고정하는 대신, **필터 커널의 숫자 자체를 역전파로 학습**하는 신경망이 바로 **합성곱 신경망(Convolutional Neural Network, CNN)**입니다. 이 장은 CMU 16-385 16~17강(Convolutional Neural Networks)을 바탕으로 CNN의 기초부터 객체 탐지와 세그멘테이션까지 연결합니다.
+
+
+=== 왜 MLP 대신 CNN인가? 국소 연결과 가중치 공유
+
+==== 일상 비유: 캠퍼스 지도를 훑는 작은 돋보기
+
+거대한 캠퍼스 안내 지도에서 "소화기" 아이콘을 찾는다고 생각해 봅시다. MLP 방식은 지도 전체의 모든 좌표를 통째로 암기하는 것과 같습니다. 반면 CNN은 **작은 돋보기(예: latexmath:[3 \times 3] 커널) 하나**를 들고 지도 왼쪽 위부터 오른쪽 아래까지 미끄러지며(Sliding Window) 훑습니다.
+
+* **국소 연결(Local Connectivity)**: 각 출력 뉴런은 전체 이미지가 아니라 자신의 작은 이웃 영역(예: latexmath:[3 \times 3])만 봅니다.
+* **가중치 공유(Weight Sharing)**: 소화기 패턴을 찾는 돋보기는 지도의 왼쪽에 있든 오른쪽에 있든 **똑같은 가중치**를 사용합니다. 덕분에 latexmath:[3 \times 3 \times 3] 컬러 필터 1개의 파라미터는 단 27개(편향 포함 28개)에 불과하며, **평행 이동 등변성(Translation Equivariance)**을 자연스럽게 얻습니다.
+
+==== 출력 크기 공식과 수용 영역(Receptive Field)
+
+입력 크기(너비 또는 높이)가 latexmath:[W], 커널 크기가 latexmath:[K], 제로 패딩(Zero Padding)이 latexmath:[P], 보폭(Stride)이 latexmath:[S]일 때, 합성곱 또는 풀링(Pooling) 층의 출력 크기 latexmath:[O]는 다음과 같습니다.
+
+[stem]
+++++
+O = \left\lfloor \frac{W - K + 2P}{S} \right\rfloor + 1
+++++
+
+채널 수까지 포함하면, 입력 텐서 ``(C_in, H, W)``에 ``C_out``개의 커널 ``(C_out, C_in, K, K)``을 적용할 때 출력 텐서 형태는 ``(C_out, H_out, W_out)``이 됩니다.
+
+.개념 흐름 도식: 전형적인 CNN 계층 구조
+[literal]
+....
+입력 이미지        Conv(3x3)+ReLU       MaxPool(2x2)       Conv(3x3)+ReLU       Flatten + FC
+(3, 32, 32)  --->  (16, 32, 32)   --->  (16, 16, 16)  ---> (32, 16, 16)   --->  클래스 점수 (C)
+                   [에지/색상 검출]      [공간 압축]         [모서리/부품 검출]     [최종 분류]
+....
+
+또한 깊은 층의 뉴런 하나가 원본 입력 이미지에서 바라보는 영역을 **수용 영역(Receptive Field)**이라고 합니다. latexmath:[3 \times 3] 합성곱(latexmath:[S=1])을 1번 적용하면 수용 영역은 latexmath:[3 \times 3]이지만, 2번 연속 쌓으면 latexmath:[5 \times 5], 3번 쌓으면 latexmath:[7 \times 7]로 넓어집니다. latexmath:[5 \times 5] 커널 1개(파라미터 25개) 대신 latexmath:[3 \times 3] 커널 2개(파라미터 18개)를 쌓으면 **더 적은 파라미터로 더 많은 비선형성(ReLU 2회)**을 얻으면서 같은 latexmath:[5 \times 5] 수용 영역을 확보할 수 있습니다. 이것이 VGGNet의 핵심 통찰입니다.
+
+==== 작은 숫자 손계산: 4×4 입력의 Conv2D + MaxPool2D
+
+다음 latexmath:[4 \times 4] 단일 채널 입력 ``X``에 latexmath:[3 \times 3] 수직 에지 커널 ``K``를 패딩 latexmath:[P=0], 스트라이드 latexmath:[S=1]로 적용하고(딥러닝 관례상 교차 상관 연산), 이어서 latexmath:[2 \times 2] Max Pooling(latexmath:[S=2])을 수행해 봅시다.
+
+[stem]
+++++
+\mathbf{X} = \begin{bmatrix}
+0 & 0 & 2 & 2 \\
+0 & 0 & 2 & 2 \\
+0 & 1 & 3 & 3 \\
+0 & 1 & 3 & 3
+\end{bmatrix}, \qquad
+\mathbf{K} = \begin{bmatrix}
+-1 & 0 & 1 \\
+-1 & 0 & 1 \\
+-1 & 0 & 1
+\end{bmatrix}
+++++
+
+* **출력 크기 확인**: latexmath:[O = \lfloor (4 - 3 + 0)/1 \rfloor + 1 = 2]이므로 합성곱 출력은 latexmath:[2 \times 2]입니다.
+* **좌상단 latexmath:[(0, 0)] 위치 내적**:
++
+[stem]
+++++
+Y_{0,0} = (-1)(0+0+0) + (0)(0+0+1) + (1)(2+2+3) = 7
+++++
+
+* **나머지 세 위치 계산**:
+** latexmath:[Y_{0,1} = (-1)(0+0+1) + (1)(2+2+3) = 6]
+** latexmath:[Y_{1,0} = (-1)(0+0+0) + (1)(2+3+3) = 8]
+** latexmath:[Y_{1,1} = (-1)(0+1+1) + (1)(2+3+3) = 6]
+
+* **ReLU 및 latexmath:[2 \times 2] Max Pooling (latexmath:[S=2])**:
++
+[stem]
+++++
+\mathbf{Y} = \begin{bmatrix} 7 & 6 \\ 8 & 6 \end{bmatrix}
+\;\xrightarrow{\text{MaxPool } 2\times 2}\;
+\max(7, 6, 8, 6) = [8]
+++++
+
+오른쪽 영역이 왼쪽보다 밝아지는 수직 경계를 정확히 포착했고, Max Pooling은 가장 강한 응답(8)만 대표값으로 요약했습니다.
+
+
+=== 현대 CNN 학습 핵심 기법과 대표 아키텍처
+
+깊은 CNN을 안정적으로 학습시키려면 단순 합성곱 층 외에도 네 가지 현대적 장치가 필수입니다.
+
+* **배치 정규화(Batch Normalization)**: 각 미니배치의 채널별 평균과 분산을 0과 1로 정규화한 뒤 학습 가능한 스케일 latexmath:[\gamma]와 이동 latexmath:[\beta]를 적용합니다. 내부 공변량 변화를 줄여 학습률을 높이고 수렴을 크게 가속합니다.
++
+[stem]
+++++
+\hat{x}_i = \frac{x_i - \mu_B}{\sqrt{\sigma_B^2 + \epsilon}}, \qquad y_i = \gamma \hat{x}_i + \beta
+++++
+
+* **드롭아웃(Dropout)**: 학습 시 무작위로 뉴런의 일부(예: latexmath:[p = 0.5])를 꺼서 특정 뉴런 조합에 과적합되는 것을 막고 앙상블 효과를 냅니다.
+* **데이터 증강(Data Augmentation)**: 캠퍼스 사진의 좌우 반전, 미세 회전, 밝기 변화, 무작위 자르기(Random Crop)를 적용해 적은 데이터로도 일반화 성능을 높입니다.
+* **잔차 연결(Residual Connection, ResNet)**: 층이 20개 이상 깊어지면 오히려 학습 오차가 커지는 퇴화(Degradation) 문제가 발생합니다. 이때 원본 설계도를 그대로 복사해 두고 수정 사항 latexmath:[\mathcal{F}(\mathbf{x})]만 덧그리는 것처럼 지름길(Skip Connection)을 연결하면 기울기가 깊은 층까지 막힘없이 전달됩니다.
++
+[stem]
+++++
+\mathbf{y} = \mathcal{F}(\mathbf{x}) + \mathbf{x}
+++++
+
+[cols="1,1,2,2", options="header"]
+|===
+|아키텍처 |연도 |핵심 구조 |컴퓨터 비전에서의 의의
+
+|LeNet-5
+|1998
+|Conv-Pool-Conv-Pool-FC (5층)
+|손글씨 우편번호(MNIST) 인식에 CNN을 최초 실용화
+
+|AlexNet
+|2012
+|ReLU, Dropout, GPU 병렬 학습 (8층)
+|ImageNet 대회 압승으로 딥러닝 비전 시대 개막
+
+|VGG-16
+|2014
+|모든 합성곱을 latexmath:[3 \times 3] 커널로 통일 (16층)
+|작은 커널을 깊게 쌓는 규칙적 설계와 전이 학습 표준화
+
+|ResNet-50
+|2015
+|잔차 블록(Skip Connection) + BatchNorm (50~152층)
+|초심층 신경망 학습을 가능케 한 현대 백본(Backbone)의 기준
+|===
+
+[WARNING]
+====
+**실무 함정: 학습 모드(``train``)와 평가 모드(``eval``) 전환 누락** +
+배치 정규화는 학습 시 현재 미니배치의 평균·분산을 쓰지만, 추론 시에는 학습 중 누적한 이동 평균(Running Mean/Var)을 써야 합니다. 드롭아웃 역시 추론 시에는 꺼야 합니다. PyTorch 등에서 검증이나 테스트 전에 ``model.eval()``을 호출하지 않으면 정확도가 요동치거나 급락하는 고전적인 버그가 발생합니다.
+====
+
+==== 실습 코드: 순수 NumPy로 구현하는 Conv2D, MaxPool2D와 수용 영역 검증
+
+앞선 손계산 예제를 순수 NumPy 코드로 확인하고, latexmath:[3 \times 3] 합성곱을 2층 쌓았을 때 중앙 1픽셀 변화가 영향을 미치는 영역(수용 영역)이 정확히 latexmath:[5 \times 5]인지 실험으로 검증해 봅시다.
+
+[source,python]
+----
+import numpy as np
+
+
+def conv2d_forward(
+    x: np.ndarray,
+    weight: np.ndarray,
+    bias: np.ndarray,
+    stride: int = 1,
+    padding: int = 0,
+) -> np.ndarray:
+    """단일 이미지 2D 합성곱(교차 상관).
+    x: (C_in, H, W), weight: (C_out, C_in, K, K), bias: (C_out,)
+    returns: (C_out, H_out, W_out)
+    """
+    c_in, h, w = x.shape
+    c_out, w_cin, kh, kw = weight.shape
+    assert c_in == w_cin, "Input channel mismatch"
+
+    x_pad = np.pad(x, ((0, 0), (padding, padding), (padding, padding)), mode="constant")
+    h_out = (h + 2 * padding - kh) // stride + 1
+    w_out = (w + 2 * padding - kw) // stride + 1
+    out = np.zeros((c_out, h_out, w_out), dtype=np.float64)
+
+    for co in range(c_out):
+        for i in range(h_out):
+            for j in range(w_out):
+                patch = x_pad[:, i * stride : i * stride + kh, j * stride : j * stride + kw]
+                out[co, i, j] = np.sum(patch * weight[co]) + bias[co]
+    return out
+
+
+def maxpool2d_forward(x: np.ndarray, pool_size: int = 2, stride: int = 2) -> np.ndarray:
+    """2D Max Pooling. x: (C, H, W) -> (C, H_out, W_out)"""
+    c, h, w = x.shape
+    h_out = (h - pool_size) // stride + 1
+    w_out = (w - pool_size) // stride + 1
+    out = np.zeros((c, h_out, w_out), dtype=x.dtype)
+
+    for i in range(h_out):
+        for j in range(w_out):
+            window = x[:, i * stride : i * stride + pool_size, j * stride : j * stride + pool_size]
+            out[:, i, j] = np.max(window, axis=(1, 2))
+    return out
+
+
+if __name__ == "__main__":
+    # 1. 손계산 4x4 예제 검증
+    x_demo = np.array(
+        [[[0, 0, 2, 2],
+          [0, 0, 2, 2],
+          [0, 1, 3, 3],
+          [0, 1, 3, 3]]], dtype=np.float64
+    )  # (1, 4, 4)
+    k_edge = np.array(
+        [[[[-1, 0, 1],
+           [-1, 0, 1],
+           [-1, 0, 1]]]], dtype=np.float64
+    )  # (1, 1, 3, 3)
+
+    conv_out = conv2d_forward(x_demo, k_edge, np.array([0.0]), stride=1, padding=0)
+    relu_out = np.maximum(0.0, conv_out)
+    pool_out = maxpool2d_forward(relu_out, pool_size=2, stride=2)
+
+    print("Conv2D output (1, 2, 2):\n", conv_out[0])
+    print("MaxPool2D output (1, 1, 1):", pool_out.ravel())
+    assert np.allclose(conv_out[0], [[7, 6], [8, 6]])
+    assert np.allclose(pool_out, [[[8.0]]])
+
+    # 2. 3x3 Conv 2층의 유효 수용 영역(5x5) 확인
+    impulse = np.zeros((1, 9, 9), dtype=np.float64)
+    impulse[0, 4, 4] = 1.0  # 중앙 픽셀만 1
+    ones_k = np.ones((1, 1, 3, 3), dtype=np.float64)
+    f1 = conv2d_forward(impulse, ones_k, np.array([0.0]), stride=1, padding=1)
+    f2 = conv2d_forward(f1, ones_k, np.array([0.0]), stride=1, padding=1)
+    active_pixels = int(np.sum(f2 > 0))
+    print(f"Non-zero footprint after 2x (3x3 Conv): {active_pixels} pixels (5x5 = 25)")
+    assert active_pixels == 25
+----
+
+``[예상 출력 및 정상 기준]``
+
+[literal]
+....
+Conv2D output (1, 2, 2):
+ [[7. 6.]
+ [8. 6.]]
+MaxPool2D output (1, 1, 1): [8.]
+Non-zero footprint after 2x (3x3 Conv): 25 pixels (5x5 = 25)
+....
+
+손계산으로 구한 ``[[7, 6], [8, 6]]``과 풀링 결과 ``8.0``이 정확히 일치하며, latexmath:[3 \times 3] 합성곱 두 층을 거친 중앙 픽셀의 영향 범위가 정확히 25픽셀(latexmath:[5 \times 5])임을 코드로 확인했습니다.
+
+
+=== 시맨틱 세그멘테이션(Semantic Segmentation): 픽셀 단위 분류
+
+이제 분류(이미지 1장 -> 클래스 1개)를 넘어, 캠퍼스 복도 영상의 **모든 픽셀**에 "바닥", "벽", "표지판", "보행자" 라벨을 붙이는 **시맨틱 세그멘테이션(Semantic Segmentation)**으로 확장해 봅시다.
+
+==== FCN과 U-Net의 인코더-디코더 구조
+
+기존 분류 CNN은 마지막에 공간 정보를 버리는 완전 연결층(FC)을 사용합니다. **FCN(Fully Convolutional Network)**은 FC 층을 latexmath:[1 \times 1] 합성곱으로 바꾸고, 작아진 특징맵을 **전치 합성곱(Transposed Convolution)**이나 이중선형 업샘플링(Bilinear Upsampling)으로 원래 해상도 latexmath:[(H, W)]까지 키웁니다.
+
+하지만 풀링 과정에서 잃어버린 경계선(에지) 정밀도를 되살리기 위해, **U-Net**은 인코더(축소 경로)의 고해상도 특징맵을 디코더(확장 경로)의 같은 해상도 층으로 직접 이어 붙이는 **스킵 연결(Skip Connection)**을 사용합니다.
+
+.개념 흐름 도식: U-Net 인코더-디코더와 스킵 연결
+[literal]
+....
+입력 (H, W) ---> [ 인코더 1: 고해상도 에지 ] ========(Skip 연결)========> [ 디코더 1 ] ---> 픽셀별 클래스 맵 (C, H, W)
+                         |                                                     ^
+                     (Downsample)                                         (Upsample)
+                         v                                                     |
+                 [ 인코더 2: 중간 문맥 ]    ========(Skip 연결)========> [ 디코더 2 ]
+                         |                                                     ^
+                     (Downsample)                                         (Upsample)
+                         v                                                     |
+                 [ 병목(Bottleneck): 전역 의미 정보 ] --------------------------+
+....
+
+==== 평가 지표: 픽셀 정확도의 함정과 mIoU
+
+캠퍼스 복도 사진에서 90%가 벽과 바닥이고, 표지판은 2%에 불과하다고 합시다. 모델이 모든 픽셀을 "벽/바닥"이라고 찍어도 픽셀 정확도는 90%가 넘습니다! 이 불균형 문제를 해결하기 위해 클래스별 **IoU(Intersection over Union, 자카드 지수)**를 구하고 모든 클래스에 대해 평균한 **mIoU(Mean IoU)**를 표준 지표로 사용합니다.
+
+[stem]
+++++
+\mathrm{IoU}_c = \frac{\mathrm{TP}_c}{\mathrm{TP}_c + \mathrm{FP}_c + \mathrm{FN}_c}, \qquad
+\mathrm{mIoU} = \frac{1}{C} \sum_{c=1}^{C} \mathrm{IoU}_c
+++++
+
+==== 작은 숫자 손계산: 2×2 마스크의 mIoU
+
+정답 마스크 ``GT``와 예측 마스크 ``Pred``가 다음과 같을 때(클래스 0: 배경, 클래스 1: 표지판):
+
+[stem]
+++++
+\mathbf{GT} = \begin{bmatrix} 0 & 1 \\ 0 & 1 \end{bmatrix}, \qquad
+\mathbf{Pred} = \begin{bmatrix} 0 & 1 \\ 1 & 1 \end{bmatrix}
+++++
+
+* 클래스 0(배경): 교집합 = 1(좌상단), 합집합 = 2(좌상단, 좌하단) -> latexmath:[\mathrm{IoU}_0 = 1 / 2 = 0.50]
+* 클래스 1(표지판): 교집합 = 2(우상단, 우하단), 합집합 = 3(우상단, 우하단, 좌하단) -> latexmath:[\mathrm{IoU}_1 = 2 / 3 \approx 0.6667]
+* **mIoU**: latexmath:[(0.50 + 0.6667) / 2 \approx 0.5833] (픽셀 정확도는 latexmath:[3/4 = 0.75]로 더 낙관적으로 보입니다.)
+
+
+=== 객체 탐지(Object Detection)와 인스턴스 세그멘테이션
+
+==== 일상 비유: 광장 자전거에 네모 치고 중복 지우기(NMS)
+
+캠퍼스 광장 사진에서 자전거를 모두 찾고 싶습니다. **객체 탐지(Object Detection)**는 각 물체의 클래스뿐 아니라 위치인 **경계 상자(Bounding Box, latexmath:[x_1, y_1, x_2, y_2])**까지 예측합니다. 이때 모델은 같은 자전거 하나에 조금씩 어긋난 상자를 5개쯤 동시에 제안하곤 합니다.
+
+이 중복 상자를 정리하는 표준 알고리즘이 **비최대 억제(Non-Maximum Suppression, NMS)**입니다.
+
+1. 신뢰도 점수(Confidence Score)가 가장 높은 상자 latexmath:[B^*]를 최종 후보로 선택합니다.
+2. 남은 상자들과 latexmath:[B^*]의 **경계 상자 IoU**를 계산합니다.
++
+[stem]
+++++
+\mathrm{IoU}(A, B) = \frac{\mathrm{Area}(A \cap B)}{\mathrm{Area}(A) + \mathrm{Area}(B) - \mathrm{Area}(A \cap B)}
+++++
+3. IoU가 임계값(예: 0.5)보다 큰 상자는 같은 물체를 중복 검출한 것이므로 제거하고, 남은 상자가 없을 때까지 1~3을 반복합니다.
+
+==== 2단계 탐지기 vs 1단계 탐지기, 그리고 Mask R-CNN
+
+[cols="1,1,2,2", options="header"]
+|===
+|계열 |대표 모델 |작동 방식 |장단점
+
+|2단계 탐지기 (Two-Stage)
+|R-CNN, Fast R-CNN, Faster R-CNN
+|1단계(RPN)에서 물체가 있을 법한 후보 영역(Region Proposal)을 뽑고, 2단계에서 분류와 박스 정밀 회귀 수행
+|작은 물체와 정밀도(mAP)가 우수하나, 구조가 다소 복잡하고 상대적으로 느림
+
+|1단계 탐지기 (One-Stage)
+|YOLO, SSD, RetinaNet
+|후보 영역 제안 단계 없이 이미지를 격자(Grid)로 나누어 한 번의 순전파로 클래스와 박스를 동시 예측
+|실시간(30+ FPS) 추론이 가능해 캠퍼스 로봇·자율주행에 매우 적합
+
+|인스턴스 세그멘테이션
+|Mask R-CNN
+|Faster R-CNN에 **RoIAlign**과 픽셀 단위 **마스크 분기(Mask Branch)**를 추가
+|같은 클래스의 물체라도 개별 객체(자전거 1, 자전거 2)를 서로 다른 마스크로 분리
+|===
+
+[WARNING]
+====
+**세밀한 경계의 핵심: RoIPool vs RoIAlign** +
+Fast/Faster R-CNN의 RoIPool은 후보 영역 좌표를 정수 격자로 반올림(양자화)해 잘라냅니다. 경계 상자 분류에는 큰 문제가 없지만, 픽셀 단위 마스크를 예측하는 Mask R-CNN에서는 1~2픽셀 어긋남이 치명적입니다. **RoIAlign**은 반올림을 없애고 이중선형 보간(Bilinear Interpolation)으로 정확한 소수 좌표 값을 읽어 마스크 정밀도를 크게 높였습니다.
+====
+
+==== 실습 코드: Bounding Box IoU, NMS, 그리고 시맨틱 세그멘테이션 mIoU
+
+캠퍼스 복도에서 탐지된 표지판 후보 상자 4개에 NMS를 적용하고, 이어서 2×2 시맨틱 세그멘테이션 mIoU를 검증하는 자립형 NumPy 스크립트입니다.
+
+[source,python]
+----
+import numpy as np
+
+
+def compute_box_iou(box: np.ndarray, boxes: np.ndarray) -> np.ndarray:
+    """단일 상자 box: (4,) [x1, y1, x2, y2]와 다수 상자 boxes: (M, 4) 간 IoU 계산."""
+    xx1 = np.maximum(box[0], boxes[:, 0])
+    yy1 = np.maximum(box[1], boxes[:, 1])
+    xx2 = np.minimum(box[2], boxes[:, 2])
+    yy2 = np.minimum(box[3], boxes[:, 3])
+
+    inter_w = np.maximum(0.0, xx2 - xx1)
+    inter_h = np.maximum(0.0, yy2 - yy1)
+    inter = inter_w * inter_h
+
+    area_box = max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+    area_boxes = np.maximum(0.0, boxes[:, 2] - boxes[:, 0]) * np.maximum(0.0, boxes[:, 3] - boxes[:, 1])
+    union = area_box + area_boxes - inter
+    return inter / np.maximum(union, 1e-12)
+
+
+def nms(boxes: np.ndarray, scores: np.ndarray, iou_thresh: float = 0.5) -> list[int]:
+    """신뢰도 내림차순으로 비최대 억제(NMS)를 수행하여 유지할 인덱스 반환."""
+    order = np.argsort(scores)[::-1]  # 높은 점수 우선
+    keep: list[int] = []
+
+    while order.size > 0:
+        best = int(order[0])
+        keep.append(best)
+        if order.size == 1:
+            break
+        ious = compute_box_iou(boxes[best], boxes[order[1:]])
+        remaining = np.where(ious <= iou_thresh)[0]
+        order = order[remaining + 1]
+    return keep
+
+
+def compute_miou(gt_mask: np.ndarray, pred_mask: np.ndarray, num_classes: int) -> tuple[float, list[float]]:
+    """시맨틱 세그멘테이션 클래스별 IoU와 mIoU 계산."""
+    ious: list[float] = []
+    for c in range(num_classes):
+        inter = int(np.sum((gt_mask == c) & (pred_mask == c)))
+        union = int(np.sum((gt_mask == c) | (pred_mask == c)))
+        ious.append(inter / union if union > 0 else 1.0)
+    return float(np.mean(ious)), ious
+
+
+if __name__ == "__main__":
+    # 캠퍼스 복도 표지판 탐지 후보 상자 (x1, y1, x2, y2)
+    cand_boxes = np.array(
+        [
+            [10.0, 10.0, 50.0, 50.0],   # 0: 표지판 A (최고 점수)
+            [12.0, 12.0, 48.0, 48.0],   # 1: 표지판 A 중복 후보
+            [14.0, 10.0, 52.0, 50.0],   # 2: 표지판 A 중복 후보
+            [100.0, 20.0, 140.0, 60.0], # 3: 표지판 B (별도 객체)
+        ]
+    )
+    cand_scores = np.array([0.95, 0.85, 0.72, 0.88])
+
+    kept = nms(cand_boxes, cand_scores, iou_thresh=0.5)
+    print("NMS kept box indices:", kept)
+    assert kept == [0, 3], f"Expected [0, 3], got {kept}"
+
+    # 2x2 시맨틱 세그멘테이션 mIoU 손계산 검증
+    gt = np.array([[0, 1], [0, 1]])
+    pred = np.array([[0, 1], [1, 1]])
+    miou, per_class = compute_miou(gt, pred, num_classes=2)
+    print(f"Per-class IoU: {[round(v, 4) for v in per_class]} | mIoU: {miou:.4f}")
+    assert abs(miou - (0.5 + 2.0 / 3.0) / 2.0) < 1e-6
+----
+
+``[예상 출력 및 정상 기준]``
+
+[literal]
+....
+NMS kept box indices: [0, 3]
+Per-class IoU: [0.5, 0.6667] | mIoU: 0.5833
+....
+
+표지판 A에 몰려 있던 3개 상자 중 최고 신뢰도인 0번만 살아남고, 떨어져 있는 표지판 B(3번)는 정상적으로 유지되었습니다. mIoU 역시 손계산 결과(0.5833)와 정확히 일치합니다.
+
+
+=== 요약 및 자가 점검
+
+* **CNN의 효율성**: 국소 연결과 가중치 공유로 파라미터 수를 획기적으로 줄이고, 2차원 공간 구조와 평행 이동 등변성을 보존합니다.
+* **출력 크기와 수용 영역**: latexmath:[O = \lfloor(W - K + 2P)/S\rfloor + 1]로 크기를 설계하며, 작은 latexmath:[3 \times 3] 커널을 여러 층 쌓아 넓은 수용 영역과 풍부한 비선형성을 확보합니다.
+* **안정적 학습**: BatchNorm, Dropout, Data Augmentation, 그리고 ResNet의 잔차 연결(latexmath:[\mathcal{F}(\mathbf{x}) + \mathbf{x}])이 현대 CNN의 근간입니다.
+* **밀집 예측과 탐지**: 시맨틱 세그멘테이션(U-Net, mIoU), 객체 탐지(Faster R-CNN, YOLO, NMS), 인스턴스 세그멘테이션(Mask R-CNN, RoIAlign)으로 비전 과제가 확장됩니다.
+
+****
+.Active Output & Ultralearning Check
+1. **손계산 점검**: 입력 특징맵 크기가 latexmath:[32 \times 32]일 때, 커널 크기 latexmath:[K = 5], 패딩 latexmath:[P = 2], 스트라이드 latexmath:[S = 2]인 합성곱 층을 통과한 출력 크기를 구해 보십시오.
+   * _힌트/정답_: latexmath:[O = \lfloor(32 - 5 + 4)/2\rfloor + 1 = \lfloor 31/2 \rfloor + 1 = 15 + 1 = 16], 즉 latexmath:[16 \times 16]입니다.
+2. **개념 인출**: 시맨틱 세그멘테이션과 인스턴스 세그멘테이션의 결정적 차이를 "캠퍼스 광장에 나란히 주차된 자전거 3대" 예시로 설명해 보십시오.
+   * _힌트/정답_: 시맨틱 세그멘테이션은 3대의 자전거 픽셀을 모두 같은 클래스("자전거")로 칠해 서로 붙어 있으면 하나로 합쳐지지만, 인스턴스 세그멘테이션은 "자전거 #1", "자전거 #2", "자전거 #3"을 개별 객체 마스크로 구분합니다.
+3. **실습 연결**: 바로 이어지는 <<lab-pa5>>에서 CMU 16-385 PA 5의 핵심인 순수 NumPy 2층 신경망 전체 구현·검증과 선택적 PyTorch CNN 비교 실험을 직접 실행해 보겠습니다.
+****
