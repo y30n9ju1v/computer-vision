@@ -299,7 +299,18 @@ if __name__ == "__main__":
 * 4가지 ``assert`` 검증이 모두 통과하고, ``투영 오차 ||P [C;1]||: 0.000e+00`` (``1e-12`` 이하)이 출력됩니다.
 * 새로운 실습 코드를 작성하다가 좌표가 뒤집히거나 행렬 곱 크기가 맞지 않을 때 이 치트시트를 기준점으로 삼으십시오.
 
+=== 핵심 참고문헌 (References)
+
+본문에서 다룬 주요 알고리즘과 이론의 원전 및 표준 참고서는 다음과 같습니다.
+
+* **교재 및 강의 커리큘럼**: Szeliski, R., _Computer Vision: Algorithms and Applications_ (2nd ed., Springer, 2022); Hartley, R. & Zisserman, A., _Multiple View Geometry in Computer Vision_ (2nd ed., Cambridge University Press, 2004); CMU 16-385 _Computer Vision_ (Fall 2026, Matthew O'Toole, ``https://16385.courses.cs.cmu.edu/fall2026/``).
+* **에지·코너·특징 서술자**: Canny, J. (1986), "A Computational Approach to Edge Detection", _IEEE TPAMI_; Harris, C. & Stephens, M. (1988), "A Combined Corner and Edge Detector", _Alvey Vision Conference_; Lowe, D. G. (2004), "Distinctive Image Features from Scale-Invariant Keypoints" (SIFT), _IJCV_; Dalal, N. & Triggs, B. (2005), "Histograms of Oriented Gradients for Human Detection" (HOG), _CVPR_.
+* **호모그래피·강건 추정·3D 복원**: Fischler, M. A. & Bolles, R. C. (1981), "Random Sample Consensus" (RANSAC), _CACM_; Hartley, R. I. (1997), "In Defense of the Eight-Point Algorithm", _IEEE TPAMI_; Hirschmüller, H. (2008), "Stereo Processing by Semiglobal Matching and Mutual Information" (SGM), _IEEE TPAMI_.
+* **인식·딥러닝 비전**: Lazebnik, S. et al. (2006), "Beyond Bags of Features: Spatial Pyramid Matching" (SPM), _CVPR_; Krizhevsky, A. et al. (2012), "ImageNet Classification with Deep Convolutional Neural Networks", _NeurIPS_; He, K. et al. (2016), "Deep Residual Learning for Image Recognition" (ResNet), _CVPR_; Ren, S. et al. (2015), "Faster R-CNN", _NeurIPS_.
+* **옵티컬 플로우·추적**: Lucas, B. D. & Kanade, T. (1981), "An Iterative Image Registration Technique", _IJCAI_; Horn, B. K. P. & Schunck, B. G. (1981), "Determining Optical Flow", _Artificial Intelligence_; Baker, S. & Matthews, I. (2004), "Lucas-Kanade 20 Years On: A Unifying Framework", _IJCV_; Comaniciu, D. et al. (2003), "Kernel-Based Object Tracking" (Mean-Shift), _IEEE TPAMI_.
+* **물리 기반 비전·포토메트릭 스테레오**: Woodham, R. J. (1980), "Photometric Method for Determining Surface Orientation from Multiple Images", _Optical Engineering_; Frankot, R. T. & Chellappa, R. (1988), "A Method for Enforcing Integrability in Shape from Shading Algorithms", _IEEE TPAMI_; Belhumeur, P. N., Kriegman, D. J. & Yuille, A. L. (1999), "The Bas-Relief Ambiguity", _IJCV_.
+
 === 요약 및 자가 점검
 
-* 강의 대응표는 CMU 16-385 Fall 2026의 23회 강의를 12개 장으로, PA 0–PA 6를 7개 실습 모듈로 일대일 매핑합니다.
+* 학습 매핑표는 CMU 16-385 Fall 2026의 공개 커리큘럼 핵심 주제를 12개 장과 7개 실습 모듈로 재구성해 연결합니다.
 * 모든 비전 코드의 첫 줄에서는 **배열 형상(Shape)**, **자료형(``float64``/``float32``)**, **축 순서(``img[y, x]`` vs ``[x, y]``)**를 먼저 확인하는 습관이 디버깅 시간을 절반 이상 줄여 줍니다.

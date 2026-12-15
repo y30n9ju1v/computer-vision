@@ -719,7 +719,7 @@ code, pre {
 <ul class="sectlevel2">
 <li><a href="#_왜_딥러닝_시대에_고전_기하_비전과_물리_비전까지_배워야_할까요">왜 딥러닝 시대에 고전 기하 비전과 물리 비전까지 배워야 할까요?</a></li>
 <li><a href="#_이_책의_통합_시나리오_캠퍼스_비전_랩campus_vision_lab">이 책의 통합 시나리오: 캠퍼스 비전 랩(Campus Vision Lab)</a></li>
-<li><a href="#_대상_독자와_선수_지식">대상 독자와 선수 지식</a></li>
+<li><a href="#_대상_독자_책의_성격_그리고_선수_지식">대상 독자, 책의 성격, 그리고 선수 지식</a></li>
 <li><a href="#_이_책의_구성과_학습_지도">이 책의 구성과 학습 지도</a></li>
 <li><a href="#_울트라_러닝ultralearning_방식으로_이_책_활용하기">울트라 러닝(Ultralearning) 방식으로 이 책 활용하기</a></li>
 </ul>
@@ -858,6 +858,7 @@ code, pre {
 <ul class="sectlevel1">
 <li><a href="#ch-04-homographies">2D 기하 변환과 호모그래피</a>
 <ul class="sectlevel2">
+<li><a href="#_수학적_휴게_구간_2d3d_기하를_위한_선형대수_미니_브리지">수학적 휴게 구간: 2D/3D 기하를 위한 선형대수 미니 브리지</a></li>
 <li><a href="#_일상_비유로_이해하는_동차_좌표와_사영_기하">일상 비유로 이해하는 동차 좌표와 사영 기하</a></li>
 <li><a href="#_2d_기하_변환_계층과_불변량">2D 기하 변환 계층과 불변량</a></li>
 <li><a href="#_호모그래피가_성립하는_두_가지_물리적_상황">호모그래피가 성립하는 두 가지 물리적 상황</a></li>
@@ -1097,7 +1098,8 @@ code, pre {
 <li><a href="#_cmu_16_385_fall_2026_공개_주제_기반_학습_매핑표">4.1. CMU 16-385 (Fall 2026) 공개 주제 기반 학습 매핑표</a></li>
 <li><a href="#_프로그래밍_과제pa_0pa_6_대응표">4.2. 프로그래밍 과제(PA 0–PA 6) 대응표</a></li>
 <li><a href="#_공통_numpy_opencv_pytorch_구현_규약_치트시트">4.3. 공통 NumPy · OpenCV · PyTorch 구현 규약 치트시트</a></li>
-<li><a href="#_요약_및_자가_점검_14">4.4. 요약 및 자가 점검</a></li>
+<li><a href="#_핵심_참고문헌_references">4.4. 핵심 참고문헌 (References)</a></li>
+<li><a href="#_요약_및_자가_점검_14">4.5. 요약 및 자가 점검</a></li>
 </ul>
 </li>
 <li><a href="#app-b-ultralearning">제 5. 부록 B: 울트라 러닝 학습 플레이북과 실전 디버깅 체크리스트</a>
@@ -1190,17 +1192,55 @@ Part 4 (10~12장, PA 6): 복도 이동 물체 추적(LK/KLT) → 방사측정 �
 </div>
 </div>
 <div class="sect2">
-<h3 id="_대상_독자와_선수_지식"><a class="anchor" href="#_대상_독자와_선수_지식"></a><a class="link" href="#_대상_독자와_선수_지식">대상 독자와 선수 지식</a></h3>
+<h3 id="_대상_독자_책의_성격_그리고_선수_지식"><a class="anchor" href="#_대상_독자_책의_성격_그리고_선수_지식"></a><a class="link" href="#_대상_독자_책의_성격_그리고_선수_지식">대상 독자, 책의 성격, 그리고 선수 지식</a></h3>
 <div class="paragraph">
-<p>이 책은 컴퓨터 비전을 처음 접하는 학부생, 대학원 입학 예정자, 그리고 AI·로보틱스 분야로 영역을 넓히려는 소프트웨어 엔지니어를 대상으로 합니다. (참고로 CMU 16-385 공식 과목은 선형대수, 다변수 미적분, 기초 확률, 프로그래밍을 공식 선수 과목으로 요구하지만, 이 독학 입문서는 진입 장벽을 낮추기 위해 필요한 도구를 본문에서 다시 짚어 줍니다.)</p>
+<p>이 책은 <strong>Python과 기초 대학 수학을 조금이라도 접해 본 독자</strong>가 컴퓨터 비전을 처음 시작할 때 읽는 <strong>친절한 한국어 브리지(예습·복습용) 입문서</strong>입니다. 공식 강의를 완전히 대체하는 독립 교재가 아니라, 강의 슬라이드의 수식과 실제 구현 코드 사이를 이어 주는 실습 중심 안내서 역할을 합니다.</p>
 </div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 16.6666%;">
+<col style="width: 50.0001%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">독자 유형</th>
+<th class="tableblock halign-left valign-top">적합성</th>
+<th class="tableblock halign-left valign-top">권장 활용 전략</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Python과 선형대수에 익숙하지만 CV는 처음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">매우 높음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1장부터 순서대로 코드를 실행하며 완주하기 가장 적합한 핵심 독자층입니다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Python은 가능하지만 선형대수가 약함</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">보통 이상</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">4장(호모그래피) 진입 전, 4장 앞부분의 '선형대수 미니 브리지&#8217;를 먼저 복습하십시오.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">수학은 가능하지만 NumPy가 처음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">보통</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><a href="#ch-00b-warmup"><em>준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)</em></a>의 배열 형상·브로드캐스팅·슬라이싱 예제를 천천히 따라 하면 충분합니다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">딥러닝만 경험하고 고전 CV가 처음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">매우 높음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">필터링·3D 기하·옵티컬 플로우·물리 기반 비전의 기반 원리를 채우기에 적합합니다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Python과 수학(미분·행렬) 모두 처음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">낮음</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">별도의 파이썬·선형대수 기초 과정을 먼저 이수한 뒤 시작하는 것을 권장합니다.</p></td>
+</tr>
+</tbody>
+</table>
 <div class="ulist">
 <ul>
 <li>
-<p><strong>파이썬 기초</strong>: 변수, 함수, 반복문, 리스트 정도의 기본 문법을 알고 계시면 충분합니다. NumPy 벡터화와 행렬 연산은 바로 다음 절인 <a href="#ch-00b-warmup"><em>준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)</em></a>에서 집중적으로 워밍업합니다.</p>
-</li>
-<li>
-<p><strong>수학 기초</strong>: 고등학교 수준의 삼각함수와 기초 미적분, 그리고 행렬 곱셈·내적·고윳값의 개념을 대략적으로 아시면 좋습니다. 특잇값 분해(SVD)나 동차 좌표(homogeneous coordinates)처럼 비전에서 자주 쓰이는 도구는 등장할 때마다 작은 숫자 손계산 예제와 함께 처음부터 친절하게 설명합니다.</p>
+<p><strong>최소 권장 수준</strong>: Python 함수·반복문 작성, NumPy 배열 shape/인덱싱 감각, 행렬 곱셈·벡터·미분의 기초 개념(CMU 16-385 공식 과목은 선형대수, 다변수 미적분, 기초 확률, 프로그래밍을 공식 선수 과목으로 요구합니다).</p>
 </li>
 <li>
 <p><strong>하드웨어 요구 사항</strong>: 고가의 GPU가 없어도 됩니다. 이 책의 모든 코드와 6개 실습(PA 1–PA 6)은 일반 노트북 CPU의 Python과 NumPy(일부 심화 예제는 CPU PyTorch)만으로 몇 초 안에 실행되고 자동 검증되도록 설계되었습니다.</p>
@@ -4470,6 +4510,31 @@ OpenCV의 <code>cv2.Canny</code>나 <code>cv2.HoughLines</code>를 호출하는 
 <p>이 장에서는 CMU 16-385의 Lecture 07(2D Transformations)과 Lecture 08(Image Homographies)을 바탕으로, 2D 평면 위의 기하 변환 계층과 사영 변환(호모그래피)의 추정·적용 파이프라인을 차근차근 완성합니다.</p>
 </div>
 <div class="sect2">
+<h3 id="_수학적_휴게_구간_2d3d_기하를_위한_선형대수_미니_브리지"><a class="anchor" href="#_수학적_휴게_구간_2d3d_기하를_위한_선형대수_미니_브리지"></a><a class="link" href="#_수학적_휴게_구간_2d3d_기하를_위한_선형대수_미니_브리지">수학적 휴게 구간: 2D/3D 기하를 위한 선형대수 미니 브리지</a></h3>
+<div class="paragraph">
+<p>4장~6장에서는 선형대수의 도구가 한꺼번에 등장합니다. 본격적인 기하 변환으로 들어가기 전에 꼭 필요한 5가지 핵심 직관만 3분 안에 짚고 넘어갑시다.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>벡터와 내적(Dot Product)</strong>: 두 벡터의 내적 \(\mathbf{a}^T \mathbf{b} = \|\mathbf{a}\|\|\mathbf{b}\|\cos\theta\)는 <strong>사영(투영) 길이</strong>와 <strong>직교 여부</strong>(내적이 0이면 수직)를 판별합니다. 직선의 방정식 \(ax + by + c = 0\)도 결국 법선 벡터와 점 벡터의 내적이 0이라는 뜻입니다.</p>
+</li>
+<li>
+<p><strong>행렬 곱셈의 기하학적 의미</strong>: 행렬 \(\mathbf{M}\mathbf{x}\)는 벡터 \(\mathbf{x}\)를 회전·확대·전단(shear)시켜 새로운 공간으로 보내는 <strong>선형 사상</strong>입니다. 행렬의 각 열은 기저 벡터 \([1, 0]^T, [0, 1]^T\)가 변환된 도착 위치를 뜻합니다.</p>
+</li>
+<li>
+<p><strong>랭크(Rank)와 영공간(Null Space)</strong>: 행렬 \(\mathbf{A}\)의 랭크는 서로 독립인 행(또는 열)의 개수이며, \(\mathbf{A}\mathbf{h} = \mathbf{0}\)을 만족하는 비영(non-zero) 해 \(\mathbf{h}\)가 존재하는 공간이 <strong>영공간(Null Space)</strong>입니다. 예를 들어 미지수가 9개인 호모그래피에서 1차원 해가 유일하게 결정되려면 \(\operatorname{rank}(\mathbf{A}) = 8\)이어야 합니다.</p>
+</li>
+<li>
+<p><strong>최소제곱법(Least Squares)과 SVD</strong>: 노이즈 때문에 \(\mathbf{A}\mathbf{h} = \mathbf{0}\)을 정확히 만족하는 해가 없을 때, 우리는 \(\|\mathbf{h}\|_2 = 1\) 제약하에 \(\|\mathbf{A}\mathbf{h}\|_2\)를 최소화하는 근사 해를 찾습니다. 이때 <code>np.linalg.svd(A)</code>의 마지막 오른쪽 특이벡터 <code>Vt[-1]</code>이 바로 그 최소제곱 해입니다.</p>
+</li>
+<li>
+<p><strong>동차좌표의 직관</strong>: 2D 점 \((x, y)\)에 가상의 깊이 좌표 <code>1</code>을 붙여 3D 벡터 \([x, y, 1]^T\)로 올리면, 2D 평면에서의 평행이동과 원근 투영까지도 <strong>단일 3×3 행렬 곱</strong>으로 통일할 수 있습니다.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
 <h3 id="_일상_비유로_이해하는_동차_좌표와_사영_기하"><a class="anchor" href="#_일상_비유로_이해하는_동차_좌표와_사영_기하"></a><a class="link" href="#_일상_비유로_이해하는_동차_좌표와_사영_기하">일상 비유로 이해하는 동차 좌표와 사영 기하</a></h3>
 <div class="paragraph">
 <p>기차 선로 한가운데 서서 멀리 바라보면 평행한 두 레일이 지평선의 한 점(소실점, Vanishing Point)에서 만나는 것처럼 보입니다. 일반 유클리드 평면(\(\mathbb{R}^2\))에서는 평행선이 절대 만나지 않으며, 원점 이동(Translation)도 행렬 곱이 아닌 벡터 덧셈으로 따로 처리해야 합니다.</p>
@@ -5034,13 +5099,19 @@ Rectified center MAE     : 0.0812 (0.0이면 완벽 복원)</pre>
 <div class="sidebarblock">
 <div class="content">
 <div class="olist arabic">
-<div class="title">Active Output &amp; Ultralearning Check</div>
+<div class="title">Active Output &amp; Ultralearning Check (3단계 훈련: 개념 · 계산 · 진단)</div>
 <ol class="arabic">
 <li>
-<p><strong>손계산 확인</strong>: 2D 점 \((2, 4)\)를 동차 좌표로 쓰고, \(x\)축으로 <code>+3</code>, \(y\)축으로 <code>-1</code> 이동시키는 \(3 \times 3\) 행렬을 곱해 결과를 검증해 보십시오.</p>
+<p><strong>[개념]</strong> 호모그래피는 왜 최소 4쌍의 대응점이 필요하며, 그중 3점이 한 직선 위에 놓이면(공선점) DLT 행렬 \(\mathbf{A}\)에 어떤 문제가 생길까요?</p>
 </li>
 <li>
-<p><strong>개념 질문</strong>: 호모그래피 추정 시 대응점 4쌍 중 3점이 한 직선 위에 놓여 있다면 DLT 행렬 \(\mathbf{A}\)에 어떤 문제가 생길까요?</p>
+<p><strong>[개념]</strong> DLT가 최소화하는 오차(대수적 오차)와 실제 픽셀 재투영 오차(기하학적 오차)는 어떻게 다릅니까?</p>
+</li>
+<li>
+<p><strong>[계산]</strong> 2D 점 \((2, 4)\)를 동차 좌표로 쓰고, \(x\)축으로 <code>+3</code>, \(y\)축으로 <code>-1</code> 이동시키는 \(3 \times 3\) 행렬을 곱해 결과를 검증해 보십시오.</p>
+</li>
+<li>
+<p><strong>[구현·진단]</strong> (a) <code>H / H[2, 2]</code> 정규화가 위험해지는 경우는 언제이며 어떻게 방어해야 합니까? (b) RANSAC에서 인라이어 비율이 낮아질수록 필요한 반복 횟수 <code>num_iters</code>는 어떻게 변합니까?</p>
 </li>
 <li>
 <p><strong>실습 연결</strong>: 이제 <a href="#lab-pa2"><em>[실습 2 / PA 2] 평면 호모그래피와 증강현실</em></a>로 넘어가, 캠퍼스 벽면 포스터 위에 디지털 배너를 자연스럽게 합성하는 평면 증강현실(Planar AR) 파이프라인을 직접 완성해 보십시오.</p>
@@ -5053,10 +5124,16 @@ Rectified center MAE     : 0.0812 (0.0이면 완벽 복원)</pre>
 <div class="ulist">
 <ul>
 <li>
-<p>(1) \(\begin{bmatrix}1&amp;0&amp;3\\0&amp;1&amp;-1\\0&amp;0&amp;1\end{bmatrix}\begin{bmatrix}2\\4\\1\end{bmatrix} = \begin{bmatrix}5\\3\\1\end{bmatrix} \Rightarrow (5, 3)\).</p>
+<p>(1) <code>H</code>는 8자유도이고 점 1쌍당 2개 방정식이 나오므로 최소 4쌍이 필요합니다. 3점이 공선이면 방정식들이 선형 종속이 되어 \(\operatorname{rank}(\mathbf{A}) &lt; 8\)(퇴화 구성)이 되므로 해가 유일하지 않습니다.</p>
 </li>
 <li>
-<p>(2) 세 점이 공선(Collinear)이면 행렬 \(\mathbf{A}\)의 랭크가 8보다 작아져(퇴화 구성, Degenerate Configuration) 해가 유일하게 결정되지 않습니다.</p>
+<p>(2) DLT는 \(\|\mathbf{A}\mathbf{h}\|_2\)라는 대수적 잔차를 줄이며, 실제 픽셀 좌표 거리인 재투영 오차를 직접 줄이려면 비선형 정제가 필요합니다.</p>
+</li>
+<li>
+<p>(3) \(\begin{bmatrix}1&amp;0&amp;3\\0&amp;1&amp;-1\\0&amp;0&amp;1\end{bmatrix}\begin{bmatrix}2\\4\\1\end{bmatrix} = \begin{bmatrix}5\\3\\1\end{bmatrix} \Rightarrow (5, 3)\).</p>
+</li>
+<li>
+<p>(4) <code>H[2, 2]</code>가 0에 매우 가까우면 나눗셈이 발산하므로 프로베니우스 노름 정규화로 대체해야 합니다. RANSAC 반복 횟수 \(N = \frac{\log(1-p)}{\log(1 - w^4)}\)는 인라이어 비율 \(w\)가 줄어들수록 급격히(\(w^{-4}\)에 비례해) 증가합니다.</p>
 </li>
 </ul>
 </div>
@@ -13034,11 +13111,39 @@ Part B Verification PASSED!</pre>
 </div>
 </div>
 <div class="sect2">
-<h3 id="_요약_및_자가_점검_14"><a class="anchor" href="#_요약_및_자가_점검_14"></a><a class="link" href="#_요약_및_자가_점검_14">4.4. 요약 및 자가 점검</a></h3>
+<h3 id="_핵심_참고문헌_references"><a class="anchor" href="#_핵심_참고문헌_references"></a><a class="link" href="#_핵심_참고문헌_references">4.4. 핵심 참고문헌 (References)</a></h3>
+<div class="paragraph">
+<p>본문에서 다룬 주요 알고리즘과 이론의 원전 및 표준 참고서는 다음과 같습니다.</p>
+</div>
 <div class="ulist">
 <ul>
 <li>
-<p>강의 대응표는 CMU 16-385 Fall 2026의 23회 강의를 12개 장으로, PA 0–PA 6를 7개 실습 모듈로 일대일 매핑합니다.</p>
+<p><strong>교재 및 강의 커리큘럼</strong>: Szeliski, R., <em>Computer Vision: Algorithms and Applications</em> (2nd ed., Springer, 2022); Hartley, R. &amp; Zisserman, A., <em>Multiple View Geometry in Computer Vision</em> (2nd ed., Cambridge University Press, 2004); CMU 16-385 <em>Computer Vision</em> (Fall 2026, Matthew O&#8217;Toole, <code><a href="https://16385.courses.cs.cmu.edu/fall2026/" class="bare">https://16385.courses.cs.cmu.edu/fall2026/</a></code>).</p>
+</li>
+<li>
+<p><strong>에지·코너·특징 서술자</strong>: Canny, J. (1986), "A Computational Approach to Edge Detection", <em>IEEE TPAMI</em>; Harris, C. &amp; Stephens, M. (1988), "A Combined Corner and Edge Detector", <em>Alvey Vision Conference</em>; Lowe, D. G. (2004), "Distinctive Image Features from Scale-Invariant Keypoints" (SIFT), <em>IJCV</em>; Dalal, N. &amp; Triggs, B. (2005), "Histograms of Oriented Gradients for Human Detection" (HOG), <em>CVPR</em>.</p>
+</li>
+<li>
+<p><strong>호모그래피·강건 추정·3D 복원</strong>: Fischler, M. A. &amp; Bolles, R. C. (1981), "Random Sample Consensus" (RANSAC), <em>CACM</em>; Hartley, R. I. (1997), "In Defense of the Eight-Point Algorithm", <em>IEEE TPAMI</em>; Hirschmüller, H. (2008), "Stereo Processing by Semiglobal Matching and Mutual Information" (SGM), <em>IEEE TPAMI</em>.</p>
+</li>
+<li>
+<p><strong>인식·딥러닝 비전</strong>: Lazebnik, S. et al. (2006), "Beyond Bags of Features: Spatial Pyramid Matching" (SPM), <em>CVPR</em>; Krizhevsky, A. et al. (2012), "ImageNet Classification with Deep Convolutional Neural Networks", <em>NeurIPS</em>; He, K. et al. (2016), "Deep Residual Learning for Image Recognition" (ResNet), <em>CVPR</em>; Ren, S. et al. (2015), "Faster R-CNN", <em>NeurIPS</em>.</p>
+</li>
+<li>
+<p><strong>옵티컬 플로우·추적</strong>: Lucas, B. D. &amp; Kanade, T. (1981), "An Iterative Image Registration Technique", <em>IJCAI</em>; Horn, B. K. P. &amp; Schunck, B. G. (1981), "Determining Optical Flow", <em>Artificial Intelligence</em>; Baker, S. &amp; Matthews, I. (2004), "Lucas-Kanade 20 Years On: A Unifying Framework", <em>IJCV</em>; Comaniciu, D. et al. (2003), "Kernel-Based Object Tracking" (Mean-Shift), <em>IEEE TPAMI</em>.</p>
+</li>
+<li>
+<p><strong>물리 기반 비전·포토메트릭 스테레오</strong>: Woodham, R. J. (1980), "Photometric Method for Determining Surface Orientation from Multiple Images", <em>Optical Engineering</em>; Frankot, R. T. &amp; Chellappa, R. (1988), "A Method for Enforcing Integrability in Shape from Shading Algorithms", <em>IEEE TPAMI</em>; Belhumeur, P. N., Kriegman, D. J. &amp; Yuille, A. L. (1999), "The Bas-Relief Ambiguity", <em>IJCV</em>.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_요약_및_자가_점검_14"><a class="anchor" href="#_요약_및_자가_점검_14"></a><a class="link" href="#_요약_및_자가_점검_14">4.5. 요약 및 자가 점검</a></h3>
+<div class="ulist">
+<ul>
+<li>
+<p>학습 매핑표는 CMU 16-385 Fall 2026의 공개 커리큘럼 핵심 주제를 12개 장과 7개 실습 모듈로 재구성해 연결합니다.</p>
 </li>
 <li>
 <p>모든 비전 코드의 첫 줄에서는 <strong>배열 형상(Shape)</strong>, <strong>자료형(<code>float64</code>/<code>float32</code>)</strong>, <strong>축 순서(<code>img[y, x]</code> vs <code>[x, y]</code>)</strong>를 먼저 확인하는 습관이 디버깅 시간을 절반 이상 줄여 줍니다.</p>
