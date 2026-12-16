@@ -57,6 +57,8 @@ Carnegie Mellon University(CMU)의 대표 학부 컴퓨터 비전 강좌 **16-38
 asciidoctor -a toc=left -o build/index.html index.adoc
 ```
 
+PDF는 상위 [open-publishing-workspace](https://github.com/y30n9ju1v/open-publishing-workspace)의 통합 `asciidoc-typst` 파이프라인에서 생성합니다.
+
 ### Python 실습 환경
 
 책의 모든 코드 예제는 외부 데이터셋 없이 CPU 환경의 Python 3.10+와 `numpy`만으로 즉시 실행되도록 설계되었습니다(일부 선택 심화 예제는 `torch`, `opencv-python` 활용).
