@@ -72,6 +72,9 @@ d = x_L - x_R = \frac{f B}{Z}, \qquad Z = \frac{f B}{d}
 
 === 에피폴라 정류(Epipolar Rectification): 2D 탐색을 1D 스캔라인으로
 
+.평행 광축 스테레오 양안 시차 삼각비와 에피폴라 정류 전후 비교
+image::fig06-stereo-disparity-rectification.svg[스테레오 시차 및 에피폴라 정류 도해,width=100%]
+
 현실에서는 두 대의 카메라를 나사로 아무리 정교하게 고정해도 광축이 완벽히 평행하거나 이미지 행(row)이 정확히 일치하지 않습니다. <<ch-05-camera-epipolar>>에서 배웠듯, 일반적인 두 카메라에서는 왼쪽 이미지의 한 점에 대응하는 오른쪽 이미지의 후보가 **기울어진 에피폴라 선(epipolar line)** 위에 놓입니다. 매 픽셀마다 기울어진 선을 따라 보간하며 탐색하는 것은 느리고 구현도 복잡합니다.
 
 해결책은 <<ch-04-homographies>>에서 배운 **평면 호모그래피(homography)**를 이용해 두 이미지를 가상의 평행한 공통 이미지 평면으로 회전(워핑)시키는 **에피폴라 정류(epipolar rectification)**입니다.

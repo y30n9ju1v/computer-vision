@@ -224,6 +224,9 @@ Mean 3D triangulation error (0.2px noise): 10.67 mm
 
 === 에피폴라 기하(Epipolar Geometry)와 본질·기초 행렬
 
+.두 시점 카메라의 에피폴라 평면·에피폴·에피폴라 선 기하 구조
+image::fig05-epipolar-geometry.svg[에피폴라 기하 도해,width=100%]
+
 지금까지는 두 카메라의 자세(latexmath:[\mathbf{P}_1, \mathbf{P}_2])를 이미 알고 있다고 가정했습니다. 하지만 현실에서는 캠퍼스 조각상을 스마트폰으로 여기저기서 찍은 **사진 두 장만 주어지고 카메라 위치는 모르는 경우**가 대부분입니다. 이때 두 시점 사이의 순수한 기하학적 제약 조건을 기술하는 이론이 바로 **에피폴라 기하(Epipolar Geometry)**입니다.
 
 .에피폴라 기하의 핵심 용어와 구조

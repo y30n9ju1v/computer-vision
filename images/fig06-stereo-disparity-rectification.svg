@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 335" width="800" height="335">
+
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+    .title { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 15px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 13px; font-weight: 700; fill: #1e293b; }
+    .label { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 12px; fill: #334155; }
+    .small { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 11px; fill: #475569; }
+    .math { font-family: 'Times New Roman', Georgia, serif; font-style: italic; font-size: 13px; fill: #0f172a; }
+    .code { font-family: 'SFMono-Regular', Menlo, monospace; font-size: 11px; fill: #1e293b; }
+    .axis { stroke: #64748b; stroke-width: 1.5; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .blue { stroke: #2563eb; fill: none; stroke-width: 2.2; }
+    .teal { stroke: #0d9488; fill: none; stroke-width: 2.2; }
+    .amber { stroke: #d97706; fill: none; stroke-width: 2.2; }
+    .red { stroke: #dc2626; fill: none; stroke-width: 2.2; }
+    .dashed { stroke-dasharray: 5,4; }
+  </style>
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+<rect class="bg" x="0" y="0" width="800" height="335"/>
+
+  <!-- Left: Triangulation & Disparity -->
+  <rect class="panel" x="15" y="15" width="380" height="305"/>
+  <text class="subtitle" x="33" y="42">1. 정류된 평행 광축 스테레오 (d = x_L - x_R = fB / Z)</text>
+
+  <!-- 3D point P -->
+  <circle cx="170" cy="78" r="6" fill="#dc2626"/>
+  <text class="label" x="182" y="82" fill="#dc2626" font-weight="700">P(X, Y, Z)</text>
+
+  <!-- Depth Z bracket -->
+  <line x1="65" y1="78" x2="65" y2="265" stroke="#475569" stroke-width="1.5" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+  <text class="math" x="48" y="176" font-weight="700">Z</text>
+
+  <!-- Image plane line (focal length f above centers) -->
+  <line x1="90" y1="210" x2="180" y2="210" stroke="#2563eb" stroke-width="2.5"/>
+  <line x1="230" y1="210" x2="320" y2="210" stroke="#0d9488" stroke-width="2.5"/>
+  <line x1="340" y1="210" x2="340" y2="265" stroke="#64748b" stroke-width="1.4" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+  <text class="math" x="348" y="242">f</text>
+
+  <!-- Optical axes -->
+  <line x1="135" y1="265" x2="135" y2="100" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="275" y1="265" x2="275" y2="100" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+  <!-- Rays -->
+  <line x1="170" y1="78" x2="135" y2="265" stroke="#2563eb" stroke-width="2"/>
+  <line x1="170" y1="78" x2="275" y2="265" stroke="#0d9488" stroke-width="2"/>
+
+  <!-- Projection dots x_L, x_R -->
+  <circle cx="145" cy="210" r="4" fill="#2563eb"/>
+  <text class="small" x="148" y="202" fill="#2563eb" font-weight="700">x_L</text>
+  <circle cx="244" cy="210" r="4" fill="#0d9488"/>
+  <text class="small" x="220" y="202" fill="#0d9488" font-weight="700">x_R</text>
+
+  <!-- Camera centers and Baseline B -->
+  <circle cx="135" cy="265" r="5" fill="#1e293b"/>
+  <circle cx="275" cy="265" r="5" fill="#1e293b"/>
+  <line x1="135" y1="265" x2="275" y2="265" stroke="#d97706" stroke-width="2.2"/>
+  <text class="label" x="172" y="284" fill="#b45309" font-weight="700">베이스라인 B</text>
+  <text class="small" x="115" y="284">C_L</text>
+  <text class="small" x="282" y="284">C_R</text>
+  <text class="small" x="33" y="308">가까울수록 시차 d↑, 멀수록 d↓ (깊이 오차 ∝ Z²)</text>
+
+  <!-- Right: Rectification before/after -->
+  <rect class="panel" x="415" y="15" width="370" height="305"/>
+  <text class="subtitle" x="435" y="42">2. 에피폴라 정류 (2D → 1D 수평 스캔라인)</text>
+
+  <!-- Before -->
+  <text class="small" x="435" y="68" fill="#be123c" font-weight="700">정류 전: 기울어진 에피폴라 선</text>
+  <rect x="435" y="76" width="135" height="82" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <line x1="435" y1="95" x2="570" y2="128" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <line x1="435" y1="125" x2="570" y2="152" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <circle cx="485" cy="107" r="4" fill="#2563eb"/>
+
+  <rect x="615" y="76" width="135" height="82" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <line x1="615" y1="118" x2="750" y2="88" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <line x1="615" y1="148" x2="750" y2="115" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <circle cx="660" cy="108" r="4" fill="#0d9488"/>
+
+  <!-- Down arrow H_L, H_R -->
+  <line x1="592" y1="164" x2="592" y2="194" stroke="#2563eb" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <text class="small" x="602" y="183" fill="#2563eb" font-weight="700">정류 호모그래피 H_L, H_R</text>
+
+  <!-- After -->
+  <text class="small" x="435" y="206" fill="#15803d" font-weight="700">정류 후: 같은 행(y_L = y_R)에서 1D 탐색</text>
+  <rect x="435" y="214" width="135" height="82" fill="#f0fdf4" stroke="#0d9488" stroke-width="1.5"/>
+  <line x1="435" y1="242" x2="570" y2="242" stroke="#16a34a" stroke-width="1.8"/>
+  <line x1="435" y1="268" x2="570" y2="268" stroke="#86efac" stroke-width="1.4"/>
+  <circle cx="515" cy="242" r="4.5" fill="#2563eb"/>
+
+  <rect x="615" y="214" width="135" height="82" fill="#f0fdf4" stroke="#0d9488" stroke-width="1.5"/>
+  <line x1="615" y1="242" x2="750" y2="242" stroke="#16a34a" stroke-width="1.8"/>
+  <line x1="615" y1="268" x2="750" y2="268" stroke="#86efac" stroke-width="1.4"/>
+  <circle cx="670" cy="242" r="4.5" fill="#0d9488"/>
+  <text class="small" x="435" y="311">오른쪽 같은 행에서 x - d 위치만 비교 (d = 0..d_max)</text>
+
+</svg>

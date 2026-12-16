@@ -204,6 +204,9 @@ if __name__ == "__main__":
 
 === 표면은 빛을 어떻게 반사하는가?: BRDF
 
+.BRDF 입사·반사 기하와 람베르트 vs 퐁 반사 분포 비교
+image::fig11-radiometry-brdf.svg[BRDF 기하 및 반사 분포 도해,width=100%]
+
 표면에 복사조도 latexmath:[dE_i]가 도달했을 때, 그 빛이 어느 방향으로 얼마나 강하게 튀어나갈지는 전적으로 표면의 물리적 재질에 달려 있습니다.
 이를 수학적으로 일반화한 함수가 **양방향 반사 분포 함수(BRDF, Bidirectional Reflectance Distribution Function)**입니다.
 

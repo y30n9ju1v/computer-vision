@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 325" width="800" height="325">
+
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+    .title { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 15px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 13px; font-weight: 700; fill: #1e293b; }
+    .label { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 12px; fill: #334155; }
+    .small { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 11px; fill: #475569; }
+    .math { font-family: 'Times New Roman', Georgia, serif; font-style: italic; font-size: 13px; fill: #0f172a; }
+    .code { font-family: 'SFMono-Regular', Menlo, monospace; font-size: 11px; fill: #1e293b; }
+    .axis { stroke: #64748b; stroke-width: 1.5; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .blue { stroke: #2563eb; fill: none; stroke-width: 2.2; }
+    .teal { stroke: #0d9488; fill: none; stroke-width: 2.2; }
+    .amber { stroke: #d97706; fill: none; stroke-width: 2.2; }
+    .red { stroke: #dc2626; fill: none; stroke-width: 2.2; }
+    .dashed { stroke-dasharray: 5,4; }
+  </style>
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+<rect class="bg" x="0" y="0" width="800" height="325"/>
+
+  <!-- Left: Planar Homography -->
+  <rect class="panel" x="15" y="15" width="360" height="295"/>
+  <text class="subtitle" x="33" y="42">1. 평면 호모그래피 사영 변환 (x' ~ H x)</text>
+
+  <!-- Tilted poster quad -->
+  <polygon points="48,105 155,82 175,215 62,238" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+  <line x1="101" y1="93" x2="118" y2="226" stroke="#93c5fd" stroke-width="1.2"/>
+  <line x1="55" y1="171" x2="165" y2="148" stroke="#93c5fd" stroke-width="1.2"/>
+  <circle cx="48" cy="105" r="4" fill="#dc2626"/>
+  <circle cx="155" cy="82" r="4" fill="#dc2626"/>
+  <circle cx="175" cy="215" r="4" fill="#dc2626"/>
+  <circle cx="62" cy="238" r="4" fill="#dc2626"/>
+  <text class="small" x="58" y="262">기울어진 원본 (4쌍 대응점)</text>
+
+  <!-- Arrow H -->
+  <line x1="185" y1="158" x2="228" y2="158" stroke="#2563eb" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <text class="math" x="198" y="148" fill="#2563eb" font-weight="700">H</text>
+
+  <!-- Rectified poster -->
+  <rect x="242" y="96" width="108" height="126" fill="#ccfbf1" stroke="#0d9488" stroke-width="2"/>
+  <line x1="296" y1="96" x2="296" y2="222" stroke="#5eead4" stroke-width="1.2"/>
+  <line x1="242" y1="159" x2="350" y2="159" stroke="#5eead4" stroke-width="1.2"/>
+  <circle cx="242" cy="96" r="4" fill="#dc2626"/>
+  <circle cx="350" cy="96" r="4" fill="#dc2626"/>
+  <circle cx="350" cy="222" r="4" fill="#dc2626"/>
+  <circle cx="242" cy="222" r="4" fill="#dc2626"/>
+  <text class="small" x="245" y="262">정면 보정 (Rectified)</text>
+  <text class="small" x="33" y="294">8 자유도(DOF): 최소 4쌍의 비공선 대응점으로 결정</text>
+
+  <!-- Right: Forward vs Inverse Warping -->
+  <rect class="panel" x="395" y="15" width="390" height="295"/>
+  <text class="subtitle" x="415" y="42">2. 순방향 워핑 vs 역방향 워핑 (표준)</text>
+
+  <!-- Forward box -->
+  <rect x="415" y="58" width="350" height="102" fill="#fff1f2" stroke="#fecdd3" stroke-width="1.3" rx="6"/>
+  <text class="label" x="428" y="79" fill="#be123c" font-weight="700">순방향 (Forward: x' = H x) — 구멍(Hole) 발생</text>
+  <!-- Src grid -->
+  <rect x="435" y="92" width="54" height="54" fill="#ffffff" stroke="#94a3b8"/>
+  <circle cx="449" cy="106" r="3" fill="#2563eb"/><circle cx="475" cy="106" r="3" fill="#2563eb"/>
+  <circle cx="449" cy="132" r="3" fill="#2563eb"/><circle cx="475" cy="132" r="3" fill="#2563eb"/>
+  <line x1="502" y1="119" x2="555" y2="119" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <text class="small" x="518" y="111" fill="#dc2626">H</text>
+  <!-- Dst grid with holes -->
+  <rect x="570" y="92" width="72" height="54" fill="#ffffff" stroke="#94a3b8"/>
+  <rect x="570" y="92" width="18" height="18" fill="#bfdbfe" stroke="#94a3b8"/>
+  <rect x="588" y="92" width="18" height="18" fill="#1e293b" stroke="#94a3b8"/>
+  <rect x="606" y="92" width="18" height="18" fill="#bfdbfe" stroke="#94a3b8"/>
+  <rect x="624" y="110" width="18" height="18" fill="#1e293b" stroke="#94a3b8"/>
+  <rect x="588" y="128" width="18" height="18" fill="#bfdbfe" stroke="#94a3b8"/>
+  <text class="small" x="652" y="114" fill="#be123c">빈 검은 픽셀</text>
+  <text class="small" x="652" y="131" fill="#be123c">(Hole) 발생!</text>
+
+  <!-- Inverse box -->
+  <rect x="415" y="172" width="350" height="122" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.3" rx="6"/>
+  <text class="label" x="428" y="193" fill="#15803d" font-weight="700">역방향 (Inverse: x = H⁻¹ x') — 빈칸 없이 매끈함</text>
+  <!-- Src with bilinear 4 neighbors -->
+  <rect x="435" y="206" width="66" height="66" fill="#ffffff" stroke="#94a3b8"/>
+  <line x1="468" y1="206" x2="468" y2="272" stroke="#cbd5e1"/><line x1="435" y1="239" x2="501" y2="239" stroke="#cbd5e1"/>
+  <circle cx="452" cy="223" r="3.5" fill="#0d9488"/><circle cx="484" cy="223" r="3.5" fill="#0d9488"/>
+  <circle cx="452" cy="255" r="3.5" fill="#0d9488"/><circle cx="484" cy="255" r="3.5" fill="#0d9488"/>
+  <circle cx="472" cy="233" r="4.5" fill="#d97706"/>
+  <text class="small" x="428" y="286" fill="#0f766e">이중선형 보간 (4이웃)</text>
+
+  <line x1="566" y1="239" x2="512" y2="239" stroke="#0d9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+  <text class="small" x="526" y="230" fill="#0f766e" font-weight="700">H⁻¹</text>
+
+  <!-- Dst dense grid -->
+  <rect x="576" y="206" width="66" height="66" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.5"/>
+  <circle cx="609" cy="239" r="4" fill="#0f766e"/>
+  <text class="small" x="652" y="234" fill="#15803d">모든 정수 픽셀</text>
+  <text class="small" x="652" y="251" fill="#15803d">(x', y') 채움</text>
+
+</svg>

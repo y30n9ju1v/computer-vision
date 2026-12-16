@@ -82,6 +82,9 @@ I_x u + I_y v + I_t = 0 \quad \Longleftrightarrow \quad \nabla I^\top \mathbf{u}
 
 === Lucas-Kanade와 Horn-Schunck 광학 흐름
 
+.조리개 문제(Aperture Problem)와 4단계 Coarse-to-Fine 피라미드 LK 흐름
+image::fig10-optical-flow-pyramid.svg[조리개 문제와 피라미드 LK 도해,width=100%]
+
 미지수 2개를 풀려면 제약 조건을 추가해야 합니다. 컴퓨터 비전 역사에서 가장 유명한 두 가지 해법이 바로 **지역적 가정(Lucas-Kanade)**과 **전역적 가정(Horn-Schunck)**입니다.
 
 ==== Lucas-Kanade(LK) 방법: 작은 창 안의 픽셀은 함께 움직인다

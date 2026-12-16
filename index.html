@@ -3128,6 +3128,12 @@ NMS는 에지를 따라가는 방향이 아니라 <strong>에지를 가로지르
 </div>
 <div class="sect2">
 <h3 id="_허프_변환hough_transform_점들의_투표로_직선과_원_찾기"><a class="anchor" href="#_허프_변환hough_transform_점들의_투표로_직선과_원_찾기"></a><a class="link" href="#_허프_변환hough_transform_점들의_투표로_직선과_원_찾기">2.5. 허프 변환(Hough Transform): 점들의 투표로 직선과 원 찾기</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig02-hough-transform.svg" alt="극좌표 허프 변환 도해" width="100%">
+</div>
+<div class="title">그림 1. 영상 공간의 직선과 극좌표 허프 공간(θ, ρ)의 사인 곡선 투표 교점</div>
+</div>
 <div class="paragraph">
 <p>캐니 에지 검출을 마쳤지만, 실제 캠퍼스 복도 사진에서는 조명이 어둡거나 학생이 앞을 가려 직선 에지가 중간중간 끊어져 있고 노이즈 점도 섞여 있습니다.
 <strong>허프 변환(Hough Transform)</strong>은 끊어진 점들 사이에서도 강건하게 직선과 원을 찾아내는 <strong>투표(Voting) 알고리즘</strong>입니다.</p>
@@ -5050,6 +5056,12 @@ Max |H_ransac - H_gt|       : 0.1482</pre>
 </div>
 <div class="sect2">
 <h3 id="_역방향_워핑inverse_warping과_이중선형_보간"><a class="anchor" href="#_역방향_워핑inverse_warping과_이중선형_보간"></a><a class="link" href="#_역방향_워핑inverse_warping과_이중선형_보간">역방향 워핑(Inverse Warping)과 이중선형 보간</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig04-homography-warping.svg" alt="호모그래피 및 역방향 워핑 도해" width="100%">
+</div>
+<div class="title">그림 2. 평면 호모그래피 사영 변환과 순방향 vs 역방향 워핑 비교</div>
+</div>
 <div class="paragraph">
 <p>호모그래피 <code>H</code>를 구했다면 이제 이미지를 실제로 변형(Warping)할 차례입니다. 이때 초심자가 가장 먼저 떠올리는 <strong>순방향 워핑(Forward Warping)</strong> — 원본 이미지의 각 픽셀 \((x, y)\)를 \(\mathbf{H}\)로 옮겨 결과 이미지에 찍는 방식 — 에는 치명적인 문제가 있습니다. 변환된 좌표가 정수가 아니어서 반올림하는 과정에서 결과 이미지에 <strong>검은 구멍(Hole)</strong>이 숭숭 뚫리기 때문입니다.</p>
 </div>
@@ -5798,6 +5810,12 @@ v_2 \mathbf{p}_2^{3T} - \mathbf{p}_2^{2T}
 </div>
 <div class="sect2">
 <h3 id="_에피폴라_기하epipolar_geometry와_본질기초_행렬"><a class="anchor" href="#_에피폴라_기하epipolar_geometry와_본질기초_행렬"></a><a class="link" href="#_에피폴라_기하epipolar_geometry와_본질기초_행렬">에피폴라 기하(Epipolar Geometry)와 본질·기초 행렬</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig05-epipolar-geometry.svg" alt="에피폴라 기하 도해" width="100%">
+</div>
+<div class="title">그림 3. 두 시점 카메라의 에피폴라 평면·에피폴·에피폴라 선 기하 구조</div>
+</div>
 <div class="paragraph">
 <p>지금까지는 두 카메라의 자세(\(\mathbf{P}_1, \mathbf{P}_2\))를 이미 알고 있다고 가정했습니다. 하지만 현실에서는 캠퍼스 조각상을 스마트폰으로 여기저기서 찍은 <strong>사진 두 장만 주어지고 카메라 위치는 모르는 경우</strong>가 대부분입니다. 이때 두 시점 사이의 순수한 기하학적 제약 조건을 기술하는 이론이 바로 <strong>에피폴라 기하(Epipolar Geometry)</strong>입니다.</p>
 </div>
@@ -6217,6 +6235,12 @@ Recovered translation cosine sim : 1.000000 (1.0이면 방향 일치)</pre>
 </div>
 <div class="sect2">
 <h3 id="_에피폴라_정류epipolar_rectification_2d_탐색을_1d_스캔라인으로"><a class="anchor" href="#_에피폴라_정류epipolar_rectification_2d_탐색을_1d_스캔라인으로"></a><a class="link" href="#_에피폴라_정류epipolar_rectification_2d_탐색을_1d_스캔라인으로">에피폴라 정류(Epipolar Rectification): 2D 탐색을 1D 스캔라인으로</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig06-stereo-disparity-rectification.svg" alt="스테레오 시차 및 에피폴라 정류 도해" width="100%">
+</div>
+<div class="title">그림 4. 평행 광축 스테레오 양안 시차 삼각비와 에피폴라 정류 전후 비교</div>
+</div>
 <div class="paragraph">
 <p>현실에서는 두 대의 카메라를 나사로 아무리 정교하게 고정해도 광축이 완벽히 평행하거나 이미지 행(row)이 정확히 일치하지 않습니다. <a href="#ch-05-camera-epipolar"><em>카메라 기하 모델과 두 시점 기하학</em></a>에서 배웠듯, 일반적인 두 카메라에서는 왼쪽 이미지의 한 점에 대응하는 오른쪽 이미지의 후보가 <strong>기울어진 에피폴라 선(epipolar line)</strong> 위에 놓입니다. 매 픽셀마다 기울어진 선을 따라 보간하며 탐색하는 것은 느리고 구현도 복잡합니다.</p>
 </div>
@@ -8499,6 +8523,12 @@ p_2 = \frac{e^{-1.0}}{1 + 0.3679} \approx 0.2689\]
 </div>
 <div class="sect2">
 <h3 id="_연쇄_법칙과_역전파backpropagation"><a class="anchor" href="#_연쇄_법칙과_역전파backpropagation"></a><a class="link" href="#_연쇄_법칙과_역전파backpropagation">연쇄 법칙과 역전파(Backpropagation)</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig08-backprop-graph.svg" alt="2층 MLP 역전파 계산 그래프" width="100%">
+</div>
+<div class="title">그림 5. 2층 MLP의 순전파(Forward)와 역전파(Backward) 계산 그래프</div>
+</div>
 <div class="sect3">
 <h4 id="_일상_비유_릴레이_배달의_책임_분배"><a class="anchor" href="#_일상_비유_릴레이_배달의_책임_분배"></a><a class="link" href="#_일상_비유_릴레이_배달의_책임_분배">일상 비유: 릴레이 배달의 책임 분배</a></h4>
 <div class="paragraph">
@@ -10175,6 +10205,12 @@ PA 5 Lab passed! Final Val Acc = 99.0%</pre>
 </div>
 <div class="sect2">
 <h3 id="_lucas_kanade와_horn_schunck_광학_흐름"><a class="anchor" href="#_lucas_kanade와_horn_schunck_광학_흐름"></a><a class="link" href="#_lucas_kanade와_horn_schunck_광학_흐름">Lucas-Kanade와 Horn-Schunck 광학 흐름</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig10-optical-flow-pyramid.svg" alt="조리개 문제와 피라미드 LK 도해" width="100%">
+</div>
+<div class="title">그림 6. 조리개 문제(Aperture Problem)와 4단계 Coarse-to-Fine 피라미드 LK 흐름</div>
+</div>
 <div class="paragraph">
 <p>미지수 2개를 풀려면 제약 조건을 추가해야 합니다. 컴퓨터 비전 역사에서 가장 유명한 두 가지 해법이 바로 <strong>지역적 가정(Lucas-Kanade)</strong>과 <strong>전역적 가정(Horn-Schunck)</strong>입니다.</p>
 </div>
@@ -11945,6 +11981,12 @@ Part B Verification PASSED!</pre>
 </div>
 <div class="sect2">
 <h3 id="_표면은_빛을_어떻게_반사하는가_brdf"><a class="anchor" href="#_표면은_빛을_어떻게_반사하는가_brdf"></a><a class="link" href="#_표면은_빛을_어떻게_반사하는가_brdf">표면은 빛을 어떻게 반사하는가?: BRDF</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig11-radiometry-brdf.svg" alt="BRDF 기하 및 반사 분포 도해" width="100%">
+</div>
+<div class="title">그림 7. BRDF 입사·반사 기하와 람베르트 vs 퐁 반사 분포 비교</div>
+</div>
 <div class="paragraph">
 <p>표면에 복사조도 \(dE_i\)가 도달했을 때, 그 빛이 어느 방향으로 얼마나 강하게 튀어나갈지는 전적으로 표면의 물리적 재질에 달려 있습니다.
 이를 수학적으로 일반화한 함수가 <strong>양방향 반사 분포 함수(BRDF, Bidirectional Reflectance Distribution Function)</strong>입니다.</p>
@@ -12608,6 +12650,12 @@ Part B Verification PASSED!</pre>
 </div>
 <div class="sect2">
 <h3 id="_비보정_포토메트릭_스테레오와_gbr_모호성"><a class="anchor" href="#_비보정_포토메트릭_스테레오와_gbr_모호성"></a><a class="link" href="#_비보정_포토메트릭_스테레오와_gbr_모호성">비보정 포토메트릭 스테레오와 GBR 모호성</a></h3>
+<div class="imageblock">
+<div class="content">
+<img src="images/fig12-photometric-stereo-gbr.svg" alt="포토메트릭 스테레오 및 GBR 모호성 도해" width="100%">
+</div>
+<div class="title">그림 8. 포토메트릭 스테레오 촬영 기하와 비보정 GBR(일반화 저부조) 모호성</div>
+</div>
 <div class="paragraph">
 <p>지금까지는 손전등의 정확한 위치(행렬 \(S\))를 미리 보정(Calibration)해 두었다고 가정했습니다.
 그렇다면 <strong>조명 방향을 전혀 모른 채</strong> 손전등을 이리저리 움직여 촬영한 \(K\)장의 사진만 있다면 어떨까요?</p>

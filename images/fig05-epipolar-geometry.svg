@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360">
+
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+    .title { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 15px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 13px; font-weight: 700; fill: #1e293b; }
+    .label { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 12px; fill: #334155; }
+    .small { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 11px; fill: #475569; }
+    .math { font-family: 'Times New Roman', Georgia, serif; font-style: italic; font-size: 13px; fill: #0f172a; }
+    .code { font-family: 'SFMono-Regular', Menlo, monospace; font-size: 11px; fill: #1e293b; }
+    .axis { stroke: #64748b; stroke-width: 1.5; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .blue { stroke: #2563eb; fill: none; stroke-width: 2.2; }
+    .teal { stroke: #0d9488; fill: none; stroke-width: 2.2; }
+    .amber { stroke: #d97706; fill: none; stroke-width: 2.2; }
+    .red { stroke: #dc2626; fill: none; stroke-width: 2.2; }
+    .dashed { stroke-dasharray: 5,4; }
+  </style>
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+<rect class="bg" x="0" y="0" width="800" height="360"/>
+
+  <rect class="panel" x="15" y="15" width="770" height="330"/>
+  <text class="title" x="35" y="42">두 시점 에피폴라 기하 (Epipolar Geometry: x₂ᵀ F x₁ = 0)</text>
+
+  <!-- Epipolar Plane triangle (C1, C2, X) -->
+  <polygon points="140,285 660,285 415,78" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" opacity="0.85"/>
+  <text class="label" x="360" y="152" fill="#1d4ed8" font-weight="700">에피폴라 평면 (Epipolar Plane)</text>
+
+  <!-- Left Image Plane I1 -->
+  <polygon points="195,140 280,160 280,295 195,275" fill="#ffffff" stroke="#2563eb" stroke-width="2" opacity="0.92"/>
+  <text class="label" x="200" y="132" fill="#2563eb" font-weight="700">이미지 평면 I₁</text>
+
+  <!-- Right Image Plane I2 -->
+  <polygon points="520,160 605,140 605,275 520,295" fill="#ffffff" stroke="#0d9488" stroke-width="2" opacity="0.92"/>
+  <text class="label" x="525" y="132" fill="#0d9488" font-weight="700">이미지 평면 I₂</text>
+
+  <!-- Baseline C1 to C2 -->
+  <line x1="140" y1="285" x2="660" y2="285" stroke="#475569" stroke-width="2" stroke-dasharray="6,4"/>
+  <text class="label" x="355" y="306" fill="#334155">베이스라인 (Baseline B)</text>
+
+  <!-- Rays C1->X and C2->X -->
+  <line x1="140" y1="285" x2="415" y2="78" stroke="#2563eb" stroke-width="2.2"/>
+  <line x1="660" y1="285" x2="415" y2="78" stroke="#0d9488" stroke-width="2.2"/>
+
+  <!-- Epipolar lines on I1 and I2 -->
+  <line x1="215" y1="260" x2="268" y2="188" stroke="#dc2626" stroke-width="2.2"/>
+  <line x1="585" y1="260" x2="532" y2="188" stroke="#dc2626" stroke-width="2.5"/>
+  <text class="small" x="545" y="218" fill="#dc2626" font-weight="700">에피폴라 선 l₂ = F x₁</text>
+  <text class="small" x="172" y="205" fill="#dc2626">l₁ = Fᵀ x₂</text>
+
+  <!-- Camera centers C1, C2 -->
+  <circle cx="140" cy="285" r="6" fill="#1e293b"/>
+  <text class="subtitle" x="108" y="308">C₁ (원점)</text>
+  <circle cx="660" cy="285" r="6" fill="#1e293b"/>
+  <text class="subtitle" x="636" y="308">C₂ = -Rᵀt</text>
+
+  <!-- Epipoles e1, e2 -->
+  <circle cx="240" cy="285" r="4.5" fill="#d97706"/>
+  <text class="label" x="232" y="274" fill="#b45309" font-weight="700">e₁</text>
+  <circle cx="560" cy="285" r="4.5" fill="#d97706"/>
+  <text class="label" x="553" y="274" fill="#b45309" font-weight="700">e₂</text>
+
+  <!-- Projected points x1, x2 -->
+  <circle cx="252" cy="200" r="5" fill="#2563eb"/>
+  <text class="label" x="259" y="198" fill="#2563eb" font-weight="700">x₁</text>
+  <circle cx="548" cy="200" r="5" fill="#0d9488"/>
+  <text class="label" x="530" y="198" fill="#0d9488" font-weight="700">x₂</text>
+
+  <!-- 3D Point X -->
+  <circle cx="415" cy="78" r="6.5" fill="#dc2626"/>
+  <text class="subtitle" x="427" y="82" fill="#dc2626">3D 점 X</text>
+
+  <!-- Bottom note -->
+  <text class="small" x="35" y="334">핵심 제약: I₁의 점 x₁에 대응하는 점 x₂는 I₂ 전체(2D)가 아니라 오직 에피폴라 선 l₂ = F x₁ (1D) 위에만 존재합니다.</text>
+
+</svg>

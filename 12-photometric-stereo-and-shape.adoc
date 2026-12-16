@@ -292,6 +292,9 @@ if __name__ == "__main__":
 
 === 비보정 포토메트릭 스테레오와 GBR 모호성
 
+.포토메트릭 스테레오 촬영 기하와 비보정 GBR(일반화 저부조) 모호성
+image::fig12-photometric-stereo-gbr.svg[포토메트릭 스테레오 및 GBR 모호성 도해,width=100%]
+
 지금까지는 손전등의 정확한 위치(행렬 latexmath:[S])를 미리 보정(Calibration)해 두었다고 가정했습니다.
 그렇다면 **조명 방향을 전혀 모른 채** 손전등을 이리저리 움직여 촬영한 latexmath:[K]장의 사진만 있다면 어떨까요?
 

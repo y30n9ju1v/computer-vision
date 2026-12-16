@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 325" width="800" height="325">
+
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+    .title { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 15px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 13px; font-weight: 700; fill: #1e293b; }
+    .label { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 12px; fill: #334155; }
+    .small { font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; font-size: 11px; fill: #475569; }
+    .math { font-family: 'Times New Roman', Georgia, serif; font-style: italic; font-size: 13px; fill: #0f172a; }
+    .code { font-family: 'SFMono-Regular', Menlo, monospace; font-size: 11px; fill: #1e293b; }
+    .axis { stroke: #64748b; stroke-width: 1.5; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .blue { stroke: #2563eb; fill: none; stroke-width: 2.2; }
+    .teal { stroke: #0d9488; fill: none; stroke-width: 2.2; }
+    .amber { stroke: #d97706; fill: none; stroke-width: 2.2; }
+    .red { stroke: #dc2626; fill: none; stroke-width: 2.2; }
+    .dashed { stroke-dasharray: 5,4; }
+  </style>
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+<rect class="bg" x="0" y="0" width="800" height="325"/>
+
+  <!-- Left: Photometric Stereo Setup -->
+  <rect class="panel" x="15" y="15" width="365" height="295"/>
+  <text class="subtitle" x="33" y="42">1. 포토메트릭 스테레오 (고정 카메라 + 다중 광원)</text>
+
+  <!-- Fixed Camera on top -->
+  <rect x="172" y="60" width="56" height="26" rx="4" fill="#1e293b"/>
+  <polygon points="186,86 214,86 206,98 194,98" fill="#475569"/>
+  <text class="small" x="236" y="78" font-weight="700">고정 정사영 카메라</text>
+  <line x1="200" y1="100" x2="200" y2="205" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,3"/>
+
+  <!-- 3 Light sources -->
+  <circle cx="70" cy="128" r="9" fill="#fde047" stroke="#d97706" stroke-width="2"/>
+  <line x1="78" y1="134" x2="188" y2="206" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text class="small" x="45" y="114" fill="#b45309" font-weight="700">s₁</text>
+
+  <circle cx="325" cy="128" r="9" fill="#fde047" stroke="#d97706" stroke-width="2"/>
+  <line x1="317" y1="134" x2="212" y2="206" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text class="small" x="336" y="114" fill="#b45309" font-weight="700">s₂</text>
+
+  <circle cx="290" cy="182" r="9" fill="#fde047" stroke="#d97706" stroke-width="2"/>
+  <line x1="281" y1="186" x2="214" y2="212" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text class="small" x="304" y="186" fill="#b45309" font-weight="700">s₃ (비공면 ≥3개)</text>
+
+  <!-- Curved surface + Normal -->
+  <path d="M 80 265 Q 200 170 320 265" fill="#ccfbf1" stroke="#0d9488" stroke-width="2.5"/>
+  <line x1="200" y1="217" x2="200" y2="152" stroke="#dc2626" stroke-width="2.5" marker-end="url(#arr-red)"/>
+  <text class="label" x="208" y="162" fill="#dc2626" font-weight="700">법선 n</text>
+  <text class="small" x="33" y="294">각 픽셀에서 S b = i 를 np.linalg.lstsq로 풀어 ρ, n 복원</text>
+
+  <!-- Right: GBR Ambiguity -->
+  <rect class="panel" x="400" y="15" width="385" height="295"/>
+  <text class="subtitle" x="420" y="42">2. 비보정 GBR(일반화 저부조) 모호성</text>
+
+  <!-- Original deep dome -->
+  <text class="label" x="425" y="72" fill="#2563eb" font-weight="700">원본 입체 형상 z(x, y) + 광원 S</text>
+  <line x1="435" y1="148" x2="610" y2="148" stroke="#94a3b8" stroke-width="1.5"/>
+  <path d="M 455 148 Q 522 52 590 148" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+  <text class="small" x="625" y="114">깊이 스케일 1.0</text>
+  <text class="small" x="625" y="132" fill="#2563eb">관측 밝기 I = S B</text>
+
+  <!-- Equivalence arrow -->
+  <text class="label" x="592" y="176" text-anchor="middle" fill="#dc2626" font-weight="700">↕  관측 영상 I 가 완전히 동일! (S Gᵀ)(G⁻ᵀ B) = S B</text>
+
+  <!-- Flattened & tilted bas-relief -->
+  <text class="label" x="425" y="206" fill="#0f766e" font-weight="700">저부조 형상 z' = λz + μx + νy + 변환 광원 S_gbr</text>
+  <line x1="435" y1="274" x2="610" y2="274" stroke="#94a3b8" stroke-width="1.5"/>
+  <path d="M 455 274 Q 522 218 590 256" fill="#ccfbf1" stroke="#0d9488" stroke-width="2.5"/>
+  <text class="small" x="625" y="242">깊이 절반(λ=0.5)</text>
+  <text class="small" x="625" y="259">+ 평면 기울기(μ, ν)</text>
+  <text class="small" x="420" y="296">조명을 모르면 적분 가능성을 강제해도 (λ, μ, ν) 3자유도가 남음</text>
+
+</svg>
