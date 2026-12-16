@@ -721,7 +721,7 @@ code, pre {
 <li><a href="#_이_책의_통합_시나리오_캠퍼스_비전_랩campus_vision_lab">이 책의 통합 시나리오: 캠퍼스 비전 랩(Campus Vision Lab)</a></li>
 <li><a href="#_대상_독자_책의_성격_그리고_선수_지식">대상 독자, 책의 성격, 그리고 선수 지식</a></li>
 <li><a href="#_이_책의_구성과_학습_지도">이 책의 구성과 학습 지도</a></li>
-<li><a href="#_울트라_러닝ultralearning_방식으로_이_책_활용하기">울트라 러닝(Ultralearning) 방식으로 이 책 활용하기</a></li>
+<li><a href="#_울트라_러닝ultralearning_학습_시스템으로_이_책_활용하기">울트라 러닝(Ultralearning) 학습 시스템으로 이 책 활용하기</a></li>
 </ul>
 </li>
 <li><a href="#ch-00b-warmup">준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)</a>
@@ -917,7 +917,11 @@ code, pre {
 <li><a href="#_실습_개요와_파이프라인">실습 개요와 파이프라인</a></li>
 <li><a href="#_단계별_핵심_구현_체크리스트">단계별 핵심 구현 체크리스트</a></li>
 <li><a href="#_완결_실행_코드_합성_캠퍼스_조각상_3d_복원">완결 실행 코드: 합성 캠퍼스 조각상 3D 복원</a></li>
-<li><a href="#_확장_실험_제안">확장 실험 제안</a></li>
+<li><a href="#_병목_진단_드릴_및_가설_주도_확장_실험">병목 진단 드릴 및 가설 주도 확장 실험</a>
+<ul class="sectlevel3">
+<li><a href="#_가설_주도_확장_실험_예측_먼저_기록하기">가설 주도 확장 실험 (예측 먼저 기록하기)</a></li>
+</ul>
+</li>
 </ul>
 </li>
 </ul>
@@ -939,7 +943,7 @@ code, pre {
 <li><a href="#_실습_개요와_파이프라인_2">실습 개요와 파이프라인</a></li>
 <li><a href="#_단계별_핵심_구현_체크리스트_2">단계별 핵심 구현 체크리스트</a></li>
 <li><a href="#_완결_실행_코드_합성_캠퍼스_장면_bow_spm_인식기">완결 실행 코드: 합성 캠퍼스 장면 BoW + SPM 인식기</a></li>
-<li><a href="#_확장_실험_제안_2">확장 실험 제안</a></li>
+<li><a href="#_확장_실험_제안">확장 실험 제안</a></li>
 </ul>
 </li>
 <li><a href="#ch-08-neural-nets">신경망과 역전파</a>
@@ -1104,10 +1108,21 @@ code, pre {
 </li>
 <li><a href="#app-b-ultralearning">제 5. 부록 B: 울트라 러닝 학습 플레이북과 실전 디버깅 체크리스트</a>
 <ul class="sectlevel2">
-<li><a href="#_6주_집중_vs_12주_표준_학습_로드맵">5.1. 6주 집중 vs 12주 표준 학습 로드맵</a></li>
-<li><a href="#_90분_울트라_러닝_학습_사이클">5.2. 90분 울트라 러닝 학습 사이클</a></li>
-<li><a href="#_컴퓨터_비전_실전_디버깅_체크리스트_top_10">5.3. 컴퓨터 비전 실전 디버깅 체크리스트 (Top 10)</a></li>
-<li><a href="#_요약_및_자가_점검_15">5.4. 요약 및 자가 점검</a></li>
+<li><a href="#_6주_집중_vs_12주_표준_학습_로드맵">5.1. 6주 집중 vs 12주 표준 학습 로드맵</a>
+<ul class="sectlevel3">
+<li><a href="#_적응형adaptive_경로_조정_규칙">5.1.1. 적응형(Adaptive) 경로 조정 규칙</a></li>
+</ul>
+</li>
+<li><a href="#_유연한_학습_세션_설계_25분_50분_90분">5.2. 유연한 학습 세션 설계 (25분 · 50분 · 90분)</a></li>
+<li><a href="#_5영역_질적_피드백_평가표와_간격_반복유지_설계">5.3. 5영역 질적 피드백 평가표와 간격 반복(유지) 설계</a>
+<ul class="sectlevel3">
+<li><a href="#_간격_반복spaced_repetition과_교차_복습interleaving_일정">5.3.1. 간격 반복(Spaced Repetition)과 교차 복습(Interleaving) 일정</a></li>
+<li><a href="#_개인_데이터_전이_캡스톤_campus_vision_lab_확장">5.3.2. 개인 데이터 전이 캡스톤 (Campus Vision Lab 확장)</a></li>
+<li><a href="#_학습_대시보드_및_실험_로그_템플릿">5.3.3. 학습 대시보드 및 실험 로그 템플릿</a></li>
+</ul>
+</li>
+<li><a href="#_컴퓨터_비전_실전_디버깅_체크리스트_top_10">5.4. 컴퓨터 비전 실전 디버깅 체크리스트 (Top 10)</a></li>
+<li><a href="#_요약_및_자가_점검_15">5.5. 요약 및 자가 점검</a></li>
 </ul>
 </li>
 </ul>
@@ -1206,29 +1221,29 @@ Part 4 (10~12장, PA 6): 복도 이동 물체 추적(LK/KLT) → 방사측정 �
 <tr>
 <th class="tableblock halign-left valign-top">독자 유형</th>
 <th class="tableblock halign-left valign-top">적합성</th>
-<th class="tableblock halign-left valign-top">권장 활용 전략</th>
+<th class="tableblock halign-left valign-top">권장 맞춤형 경로 (메타학습 분기)</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Python과 선형대수에 익숙하지만 CV는 처음</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">매우 높음</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">1장부터 순서대로 코드를 실행하며 완주하기 가장 적합한 핵심 독자층입니다.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>00b → 1~12장 &amp; PA1~PA6</code> 순서대로 전체 파이프라인을 완주하십시오.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Python은 가능하지만 선형대수가 약함</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">보통 이상</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">4장(호모그래피) 진입 전, 4장 앞부분의 '선형대수 미니 브리지&#8217;를 먼저 복습하십시오.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>00b(SVD) → 1~3장 → 4장 '선형대수 미니 브리지' 집중 → 4~6장</code> 순으로 기하 구간 전에 보충 시간을 배정하십시오.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">수학은 가능하지만 NumPy가 처음</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">보통</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><a href="#ch-00b-warmup"><em>준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)</em></a>의 배열 형상·브로드캐스팅·슬라이싱 예제를 천천히 따라 하면 충분합니다.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>00b</code>의 배열 형상·브로드캐스팅·슬라이싱 예제를 2회 이상 백지 재구현한 뒤 1장으로 넘어가십시오.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">딥러닝만 경험하고 고전 CV가 처음</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">매우 높음</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">필터링·3D 기하·옵티컬 플로우·물리 기반 비전의 기반 원리를 채우기에 적합합니다.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>1~6장, 10~12장</code>을 집중 학습하고 <code>8~9장</code>은 역전파 수치 검증과 mIoU/NMS 중심으로 빠르게 복습하십시오.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Python과 수학(미분·행렬) 모두 처음</p></td>
@@ -1246,6 +1261,25 @@ Part 4 (10~12장, PA 6): 복도 이동 물체 추적(LK/KLT) → 방사측정 �
 <p><strong>하드웨어 요구 사항</strong>: 고가의 GPU가 없어도 됩니다. 이 책의 모든 코드와 6개 실습(PA 1–PA 6)은 일반 노트북 CPU의 Python과 NumPy(일부 심화 예제는 CPU PyTorch)만으로 몇 초 안에 실행되고 자동 검증되도록 설계되었습니다.</p>
 </li>
 </ul>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="참고"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p><strong>전권을 관통하는 하나의 상위 직관(Meta-Intuition)</strong></p>
+</div>
+<div class="paragraph">
+<p>이 책의 12개 장은 서로 다른 알고리즘처럼 보이지만, 하나의 공통된 원리를 반복해서 변주합니다:
+<strong>"관측식만으로 미지수를 결정할 수 없으면, 추가 관측·지역적 가정·물리적 제약 또는 정규화(Regularization)가 필요하다."</strong>
+10장의 조리개 문제(Aperture Problem), 6장의 무텍스처 스테레오, 5장의 PnP와 다중 시점 기하, 12장의 포토메트릭 스테레오 광원 수와 Shape-from-Shading, 8~9장의 신경망 정규화가 모두 이 한 문장으로 연결됩니다.</p>
+</div>
+</td>
+</tr>
+</table>
 </div>
 </div>
 <div class="sect2">
@@ -1301,33 +1335,69 @@ Part 4 (10~12장, PA 6): 복도 이동 물체 추적(LK/KLT) → 방사측정 �
 </table>
 </div>
 <div class="sect2">
-<h3 id="_울트라_러닝ultralearning_방식으로_이_책_활용하기"><a class="anchor" href="#_울트라_러닝ultralearning_방식으로_이_책_활용하기"></a><a class="link" href="#_울트라_러닝ultralearning_방식으로_이_책_활용하기">울트라 러닝(Ultralearning) 방식으로 이 책 활용하기</a></h3>
+<h3 id="_울트라_러닝ultralearning_학습_시스템으로_이_책_활용하기"><a class="anchor" href="#_울트라_러닝ultralearning_학습_시스템으로_이_책_활용하기"></a><a class="link" href="#_울트라_러닝ultralearning_학습_시스템으로_이_책_활용하기">울트라 러닝(Ultralearning) 학습 시스템으로 이 책 활용하기</a></h3>
 <div class="paragraph">
-<p>컴퓨터 비전은 눈으로 읽기만 해서는 절대 내 것이 되지 않습니다. 수식의 인덱스가 하나 어긋나거나 배열의 행(<code>y</code>)과 열(<code>x</code>)이 뒤바뀌기만 해도 결과가 완전히 망가지는 분야이기 때문입니다. 이 책은 <strong>울트라 러닝(Ultralearning)</strong>의 핵심 원칙 — 직접 실행(Directness), 집중 훈련(Drill), 즉각적 피드백(Feedback), 능동적 인출(Retrieval) — 을 모든 장에 녹여 넣었습니다.</p>
+<p>컴퓨터 비전은 눈으로 읽기만 해서는 절대 내 것이 되지 않습니다. 이 책은 스콧 영의 <strong>울트라 러닝(Ultralearning)</strong> 9원칙을 하나의 적응형 학습 루프로 엮었습니다. 매 장을 아래 흐름으로 밟아 나가십시오.</p>
+</div>
+<div class="literalblock">
+<div class="content">
+<pre>[사전 인출] -&gt; [핵심 개념 &amp; 작은 손계산] -&gt; [직접 구현] -&gt; [병목 드릴]
+     -&gt; [가설 기반 실험] -&gt; [5영역 피드백 평가] -&gt; [D+1 / D+7 / D+21 지연 복습]</pre>
+</div>
 </div>
 <div class="sidebarblock">
 <div class="content">
+<div class="paragraph">
+<div class="title">유연한 세션 설계 (25분 · 50분 · 90분)</div>
+<p>모든 장의 인지 부하가 같지 않으므로(예: 합성곱 vs 본질 행렬 분해), 가용 시간과 난이도에 맞춰 세션 길이와 유형을 고르십시오.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>25분 미니 세션 (회상/진단)</strong>: 이전 장 핵심 수식 백지 인출, 또는 실패한 코드의 버그 1건 진단.</p>
+</li>
+<li>
+<p><strong>50분 집중 세션 (개념/구현)</strong>: 수식 직관 + 작은 손계산, 또는 핵심 함수 1개를 빈 화면에서 재구현.</p>
+</li>
+<li>
+<p><strong>90분 표준 세션 (통합/실험)</strong>: 직관·손계산(20분) → 코드 실행·재구현(35분) → 가설 기반 드릴 실험(20분) → 확신도(0~3) 표시 백지 인출(15분).</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sidebarblock">
+<div class="content">
+<div class="paragraph">
+<div class="title">학습 시작 전 작성하는 울트라 러닝 프로젝트 계약서</div>
+<p>1장에 들어가기 전에 노트에 아래 6줄을 먼저 적어 두십시오.</p>
+</div>
 <div class="olist arabic">
-<div class="title">90분 표준 학습 사이클 (모든 장 공통)</div>
 <ol class="arabic">
 <li>
-<p><strong>직관과 손계산 (25분)</strong>: 절마다 수식 앞에 놓인 일상 비유를 읽고, 2×2 또는 3×3 작은 숫자 손계산 예제를 종이에 직접 적어 따라 계산합니다.</p>
+<p><strong>최종 목표 산출물</strong>: (예: 내 스마트폰 사진으로 동작하는 Campus Vision Lab AR·3D·추적 데모)</p>
 </li>
 <li>
-<p><strong>코드 실행과 관찰 (30분)</strong>: 자립형 Python 스크립트를 복사해 실행하고, <code>[예상 출력 및 정상 기준]</code>과 자신의 출력이 일치하는지 확인합니다. 파라미터(예: 가우시안 <code>sigma</code>, 패딩 방식)를 일부러 바꿔 보며 결과가 어떻게 변하는지 관찰합니다.</p>
+<p><strong>학습 기간 및 주당 시간</strong>: (예: 12주 표준 / 주 7시간, 화·목·토 고정 블록)</p>
 </li>
 <li>
-<p><strong>실습과 불변량 검증 (25분)</strong>: 각 부의 끝에 배치된 실습(PA 1–PA 6)을 실행하고, <code>assert</code> 검증을 통과시킨 뒤 일부 조건을 깨뜨려 디버깅 감각을 익힙니다.</p>
+<p><strong>사전 진단 및 보충 영역</strong>: (예: Python 상, 선형대수 중하 → 4장 전 미니 브리지 집중)</p>
 </li>
 <li>
-<p><strong>Active Output 자가 점검 (10분)</strong>: 장 말미의 <code>요약 및 자가 점검</code> 문제를 책을 덮고 먼저 풀어 본 뒤, 힌트·정답과 비교하여 빈틈을 메웁니다.</p>
+<p><strong>생략·후순위 범위</strong>: (예: 로보틱스 목적이라면 7장 BoW는 개념만 읽고 4~6장·10장 집중)</p>
+</li>
+<li>
+<p><strong>주간 산출물과 통과 기준</strong>: (예: 매주 1개 PA 통과 + 5영역 평가표 자가 점검)</p>
+</li>
+<li>
+<p><strong>계획 수정 조건</strong>: (예: 특정 PA에서 2회 연속 막히면 진도를 멈추고 해당 병목 드릴 1주 삽입)</p>
 </li>
 </ol>
 </div>
 </div>
 </div>
 <div class="paragraph">
-<p>구체적인 6주 집중 코스 및 12주 학기제 일정표, 그리고 비전 코드 디버깅 체크리스트는 <a href="#app-b-ultralearning">Chapter 5</a>에 정리해 두었습니다. 이제 준비 단계인 <a href="#ch-00b-warmup"><em>준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)</em></a>으로 이동하여 Python과 NumPy 환경을 갖추고, 첫 번째 영상 배열을 손에 쥐어 봅시다.</p>
+<p>상세한 적응형 로드맵, 5영역 평가표, 간격 반복(D+1/D+7/D+21) 유지표, 학습 대시보드 및 Top 10 디버깅 체크리스트는 <a href="#app-b-ultralearning">Chapter 5</a>에 정리해 두었습니다. 이제 준비 단계인 <a href="#ch-00b-warmup"><em>준비 단계: 개발 환경 구축과 Python/NumPy 워밍업 (PA 0)</em></a>으로 이동하여 Python과 NumPy 환경을 갖추고, 첫 번째 영상 배열을 손에 쥐어 봅시다.</p>
 </div>
 </div>
 </div>
@@ -5098,8 +5168,11 @@ Rectified center MAE     : 0.0812 (0.0이면 완벽 복원)</pre>
 </div>
 <div class="sidebarblock">
 <div class="content">
-<div class="olist arabic">
+<div class="paragraph">
 <div class="title">Active Output &amp; Ultralearning Check (3단계 훈련: 개념 · 계산 · 진단)</div>
+<p><em>인출 규칙: 아래 정답을 종이로 가리고 각 문항마다 먼저 <strong>확신도(0~3)</strong>를 적은 뒤 풀어 보십시오. 확신도 2 이하 문항은 <strong>D+1 / D+7 / D+21</strong> 복습 목록에 등록합니다.</em></p>
+</div>
+<div class="olist arabic">
 <ol class="arabic">
 <li>
 <p><strong>[개념]</strong> 호모그래피는 왜 최소 4쌍의 대응점이 필요하며, 그중 3점이 한 직선 위에 놓이면(공선점) DLT 행렬 \(\mathbf{A}\)에 어떤 문제가 생길까요?</p>
@@ -7094,20 +7167,42 @@ rank(F) = 2, 평균 에피폴라 잔차 = 0.002884
 </div>
 </div>
 <div class="sect2">
-<h3 id="_확장_실험_제안"><a class="anchor" href="#_확장_실험_제안"></a><a class="link" href="#_확장_실험_제안">확장 실험 제안</a></h3>
+<h3 id="_병목_진단_드릴_및_가설_주도_확장_실험"><a class="anchor" href="#_병목_진단_드릴_및_가설_주도_확장_실험"></a><a class="link" href="#_병목_진단_드릴_및_가설_주도_확장_실험">병목 진단 드릴 및 가설 주도 확장 실험</a></h3>
+<div class="paragraph">
+<p>만약 재투영 오차(<code>&lt; 1.5 px</code>)나 3D 오차(<code>&lt; 0.05 m</code>) 기준을 통과하지 못했다면, 전체 코드를 다시 짜지 말고 아래 6가지 병목 중 실패한 단계만 분리해 15분 집중 드릴을 수행하십시오.</p>
+</div>
 <div class="ulist">
 <ul>
 <li>
-<p><strong>노이즈 민감도 실험</strong>: 위 코드의 2D 픽셀 노이즈 표준편차를 <code>0.3</code>에서 <code>1.0</code>, <code>2.0</code>으로 늘려 보며 재투영 오차와 3D 복원 오차가 어떻게 변하는지 관찰해 보세요.</p>
+<p><strong>좌표 정규화 드릴</strong>: <code>normalize_points</code>를 제거했을 때 <code>A</code>의 조건수가 얼마나 폭증하는지 확인합니다.</p>
 </li>
 <li>
-<p><strong>이상치(outlier)와 RANSAC 결합</strong>: 대응점 중 15%에 무작위 오매칭을 섞은 뒤, <a href="#ch-04-homographies"><em>2D 기하 변환과 호모그래피</em></a>에서 배운 RANSAC 루프를 <code>eightpoint</code>에 결합해 정상 점(inlier)만 골라내는 강인한 <code>F</code> 추정기를 만들어 보세요.</p>
+<p><strong>Rank-2 강제 드릴</strong>: <code>S[2] = 0</code>을 주석 처리했을 때 에피폴라 선 교점이 어떻게 흩어지는지 확인합니다.</p>
 </li>
 <li>
-<p><strong>에피폴라 선 1D 탐색 확장</strong>: <code>F</code>로부터 계산한 에피폴라 선 \(\mathbf{l}_2 = \mathbf{F}\tilde{\mathbf{x}}_1\) 위에서 <a href="#ch-06-stereo"><em>스테레오 비전과 3D 복원</em></a>의 ZNCC 패치 매칭을 돌려 조밀한 대응점을 자동으로 찾는 <code>epipolar_correspondence</code> 함수를 추가해 보세요.
+<p><strong>Essential 분해·치랄성 드릴</strong>: 4개 후보 중 <code>det&#174; = +1</code> 검사와 <code>(z1 &gt; 0) &amp; (z2 &gt; 0)</code> 집계가 정확히 1개 후보를 선택하는지 0-노이즈 입력으로 먼저 검증합니다.</p>
+</li>
+<li>
+<p><strong>삼각측량·Sampson 정제 드릴</strong>: <code>refine_pose_sampson</code> 전후의 재투영 오차와 3D 오차 변화를 비교합니다.</p>
+</li>
+</ul>
+</div>
+<div class="sect3">
+<h4 id="_가설_주도_확장_실험_예측_먼저_기록하기"><a class="anchor" href="#_가설_주도_확장_실험_예측_먼저_기록하기"></a><a class="link" href="#_가설_주도_확장_실험_예측_먼저_기록하기">가설 주도 확장 실험 (예측 먼저 기록하기)</a></h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>가설 실험 1 — 노이즈 비선형 민감도</strong>: 2D 픽셀 노이즈 표준편차를 <code>0.1, 0.3, 1.0, 2.0 px</code>로 높일 때 3D 복원 오차가 선형으로 증가할지, 특정 임계 구간부터 급격히(비선형적으로) 튈지 <strong>실행 전에 가설을 1문장으로 기록</strong>하십시오. 그다음 4가지 노이즈 수준에서 재투영 오차와 3D 오차를 측정하고, 자신의 예측과 실제 결과의 차이를 설명하십시오.</p>
+</li>
+<li>
+<p><strong>가설 실험 2 — 이상치(outlier)와 RANSAC 결합</strong>: 대응점 중 15%에 무작위 오매칭을 섞었을 때 순수 <code>eightpoint</code>와 RANSAC+<code>eightpoint</code>의 오차 차이를 예측한 뒤, <a href="#ch-04-homographies"><em>2D 기하 변환과 호모그래피</em></a>의 RANSAC 루프를 결합해 검증해 보십시오.</p>
+</li>
+<li>
+<p><strong>가설 실험 3 — 에피폴라 선 1D 탐색 확장</strong>: <code>F</code>로부터 계산한 에피폴라 선 \(\mathbf{l}_2 = \mathbf{F}\tilde{\mathbf{x}}_1\) 위에서 <a href="#ch-06-stereo"><em>스테레오 비전과 3D 복원</em></a>의 ZNCC 패치 매칭을 돌려 조밀한 대응점을 자동으로 찾는 <code>epipolar_correspondence</code> 함수를 추가해 보십시오.
 :sectnums:</p>
 </li>
 </ul>
+</div>
 </div>
 </div>
 </div>
@@ -8121,7 +8216,7 @@ Linear SVM 혼동 행렬 (행=정답, 열=예측):
 </div>
 </div>
 <div class="sect2">
-<h3 id="_확장_실험_제안_2"><a class="anchor" href="#_확장_실험_제안_2"></a><a class="link" href="#_확장_실험_제안_2">확장 실험 제안</a></h3>
+<h3 id="_확장_실험_제안"><a class="anchor" href="#_확장_실험_제안"></a><a class="link" href="#_확장_실험_제안">확장 실험 제안</a></h3>
 <div class="ulist">
 <ul>
 <li>
@@ -13240,14 +13335,30 @@ Part B Verification PASSED!</pre>
 </tr>
 </tbody>
 </table>
+<div class="sect3">
+<h4 id="_적응형adaptive_경로_조정_규칙"><a class="anchor" href="#_적응형adaptive_경로_조정_규칙"></a><a class="link" href="#_적응형adaptive_경로_조정_규칙">5.1.1. 적응형(Adaptive) 경로 조정 규칙</a></h4>
+<div class="paragraph">
+<p>위 표는 고정 진도표가 아닙니다. 매주 말 아래 진단 기준에 따라 다음 주 계획을 능동적으로 수정하십시오.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>선형대수 병목 감지</strong>: <a href="#lab-pa2"><em>[실습 2 / PA 2] 평면 호모그래피와 증강현실</em></a> 또는 <a href="#lab-pa3"><em>[실습 3 / PA 3] 3D Reconstruction</em></a>에서 재투영 오차 기준을 2회 연속 넘지 못하면, 다음 장으로 무리하게 넘어가지 말고 <strong>1주간의 3D 기하 병목 드릴 주간</strong>을 삽입하십시오(좌표 정규화 → Rank-2 강제 → E 분해 → 치랄성 → 삼각측량 → Sampson 정제 중 실패한 단계만 분리 훈련).</p>
+</li>
+<li>
+<p><strong>목적별 가중치 조정</strong>: 로보틱스·SLAM·3D 비전이 주 목적이라면 Part 2(4~6장)·Part 4(10~12장)에 70%의 시간을 배분하고 7장 BoW는 개념 중심으로 통과하십시오. 반대로 딥러닝·인식이 주 목적이라면 Part 1·Part 3에 집중하되, 4~6장의 투영·손실·정규화 개념은 반드시 손계산으로 익히십시오.</p>
+</li>
+</ul>
+</div>
+</div>
 </div>
 <div class="sect2">
-<h3 id="_90분_울트라_러닝_학습_사이클"><a class="anchor" href="#_90분_울트라_러닝_학습_사이클"></a><a class="link" href="#_90분_울트라_러닝_학습_사이클">5.2. 90분 울트라 러닝 학습 사이클</a></h3>
+<h3 id="_유연한_학습_세션_설계_25분_50분_90분"><a class="anchor" href="#_유연한_학습_세션_설계_25분_50분_90분"></a><a class="link" href="#_유연한_학습_세션_설계_25분_50분_90분">5.2. 유연한 학습 세션 설계 (25분 · 50분 · 90분)</a></h3>
 <div class="paragraph">
-<p>한 번 책상에 앉을 때마다 아래 4단계 90분 사이클을 지키면 집중력과 기억 유지율이 극대화됩니다.</p>
+<p>알고리즘마다 인지 부하가 크게 다르므로(예: 2D 합성곱 vs 본질 행렬 분해·역합성 LK), 90분 고정 형식에 얽매이지 말고 가용 시간과 과제 성격에 맞춰 세션 길이와 유형을 선택하십시오. 아래 90분 사이클은 이 책이 권장하는 기본 세션 구성입니다.</p>
 </div>
 <div class="literalblock">
-<div class="title">개념 흐름 도식: 90분 울트라 러닝 사이클</div>
+<div class="title">개념 흐름 도식: 90분 기본 울트라 러닝 사이클</div>
 <div class="content">
 <pre> [00-20분] 개념 읽기 &amp; 작은 숫자 손계산 (수식 암기 금지, 직관과 차원 확인)
       |
@@ -13255,25 +13366,157 @@ Part B Verification PASSED!</pre>
  [20-55분] 코드 직접 실행 &amp; 핵심 함수 재구현 (shape 주석 + assert 통과)
       |
       v
- [55-75분] 드릴(Drill) 변형 실험 (파라미터 깨뜨리기: 노이즈·스케일·정규화 제거)
+ [55-75분] 가설 기반 드릴(Drill) 실험 (파라미터 깨뜨리기 &amp; 예측 검증)
       |
       v
- [75-90분] 백지 인출 &amp; 파인만(Feynman) 요약 (책을 덮고 핵심 수식·파이프라인 그리기)</pre>
+ [75-90분] 확신도(0~3) 표시 백지 인출 &amp; 파인만(Feynman) 요약</pre>
 </div>
 </div>
 <div class="ulist">
 <ul>
 <li>
-<p><strong>드릴(Drill) 변형 실험 팁</strong>: 코드가 정상 작동한 뒤에는 일부러 망가뜨려 보십시오. 예를 들어 <a href="#ch-04-homographies"><em>2D 기하 변환과 호모그래피</em></a>의 DLT에서 하틀리 정규화를 빼 보거나, <a href="#ch-08-neural-nets"><em>신경망과 역전파</em></a>에서 학습률을 10배 키워 보거나, <a href="#ch-11-radiometry"><em>복사측정과 반사 모델 (Radiometry and Reflectance)</em></a>에서 감마 보정을 빼고 법선을 추정해 보면 "왜 그 단계가 필수인지" 몸으로 체득하게 됩니다.</p>
+<p><strong>5가지 세션 유형</strong>: (1) <strong>개념 세션</strong>(25~50분, 수식 유도와 손계산), (2) <strong>구현 세션</strong>(50분, 핵심 함수를 빈 화면에서 작성), (3) <strong>진단 세션</strong>(25분, 고장 난 코드의 원인 추적), (4) <strong>통합 세션</strong>(90분, 여러 모듈을 파이프라인으로 연결), (5) <strong>회상 세션</strong>(25분, 이전 장 내용을 책 없이 복원).</p>
 </li>
 <li>
-<p><strong>백지 인출(Blank-Page Recall)</strong>: 매 장을 마칠 때 노트를 덮고 (1) 입력과 출력의 배열 shape, (2) 핵심 목적 함수 1줄, (3) 가장 흔한 실패 조건 1가지를 기억만으로 적어 보십시오. 막히는 부분이 바로 다음 세션의 집중 복습 대상입니다.</p>
+<p><strong>가설 주도 실험 7단계</strong>: 코드를 변형할 때는 단순 실행에 그치지 말고 ① 가설 1문장 작성 → ② 독립변수·평가 지표 선정 → ③ 통제 변수 고정 → ④ 예상 결과 사전 기록 → ⑤ 실험 실행 → ⑥ 예상과 실제 차이 분석 → ⑦ 다음 실험 설계 순으로 진행하십시오.</p>
 </li>
 </ul>
 </div>
 </div>
 <div class="sect2">
-<h3 id="_컴퓨터_비전_실전_디버깅_체크리스트_top_10"><a class="anchor" href="#_컴퓨터_비전_실전_디버깅_체크리스트_top_10"></a><a class="link" href="#_컴퓨터_비전_실전_디버깅_체크리스트_top_10">5.3. 컴퓨터 비전 실전 디버깅 체크리스트 (Top 10)</a></h3>
+<h3 id="_5영역_질적_피드백_평가표와_간격_반복유지_설계"><a class="anchor" href="#_5영역_질적_피드백_평가표와_간격_반복유지_설계"></a><a class="link" href="#_5영역_질적_피드백_평가표와_간격_반복유지_설계">5.3. 5영역 질적 피드백 평가표와 간격 반복(유지) 설계</a></h3>
+<div class="paragraph">
+<p>코드가 실행되고 <code>assert</code>를 통과했다는 사실만으로는 진정한 숙달을 보장하지 못합니다. 매 장·실습을 마칠 때 아래 5영역 평가표로 스스로를 점검하고, <strong>확신도(0~3)</strong>가 2 이하인 항목은 복습 목록에 등록하십시오.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">평가 영역</th>
+<th class="tableblock halign-left valign-top">통과 기준 (Qualitative Rubric)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">개념</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">알고리즘의 핵심 가정(예: 람베르트, 밝기 항상성)과 실패 조건을 책 없이 말로 설명할 수 있다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">계산</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2×2 또는 3×3 작은 수치 예제를 종이에 직접 손으로 계산해 검산할 수 있다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">구현</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">핵심 알고리즘 15~30줄을 참고 없이 빈 화면에서 재구현할 수 있다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">진단</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">정규화 누락·부호 반전·축 혼동이 들어간 고장 난 코드를 보고 원인을 짚어낼 수 있다.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">전이</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">합성 데이터가 아닌 새로운 입력 조건이나 직접 촬영한 사진에 적용하고 실패 원인을 분석할 수 있다.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="sect3">
+<h4 id="_간격_반복spaced_repetition과_교차_복습interleaving_일정"><a class="anchor" href="#_간격_반복spaced_repetition과_교차_복습interleaving_일정"></a><a class="link" href="#_간격_반복spaced_repetition과_교차_복습interleaving_일정">5.3.1. 간격 반복(Spaced Repetition)과 교차 복습(Interleaving) 일정</a></h4>
+<div class="paragraph">
+<p>기억은 완주 직후 가장 빠르게 사라집니다. 각 장을 끝낼 때마다 아래 복습 일정을 달력에 예약하고, 서로 다른 장에 반복 등장하는 공통 구조를 교차 비교하십시오.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">복습 시점</th>
+<th class="tableblock halign-left valign-top">실행 과제</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">D+0 (당일)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">장말 Active Output 풀기 (정답을 가리고 먼저 풀며 문항별 확신도 0~3 기록)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">D+1 (다음 날)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">핵심 목적 함수 1줄과 입출력 배열 <code>shape</code>를 백지에서 복원 (10분)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">D+7 (1주 뒤)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">코드를 보지 않고 핵심 알고리즘을 의사코드(pseudocode)로 재작성 (15분)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Part 종료 시점</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">해당 Part의 여러 장을 섞어 비교 복습 (예: Harris 구조 텐서 ↔ LK 구조 텐서, Convolution ↔ CNN, Least Squares ↔ Optical Flow ↔ Photometric Stereo, Rank 제약 ↔ Homography ↔ Fundamental, 정규화 ↔ Horn-Schunck ↔ SfS)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">D+21 (3주 뒤)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">새로운 노이즈·해상도·직접 촬영 사진으로 전이(Transfer) 테스트 수행</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="sect3">
+<h4 id="_개인_데이터_전이_캡스톤_campus_vision_lab_확장"><a class="anchor" href="#_개인_데이터_전이_캡스톤_campus_vision_lab_확장"></a><a class="link" href="#_개인_데이터_전이_캡스톤_campus_vision_lab_확장">5.3.2. 개인 데이터 전이 캡스톤 (Campus Vision Lab 확장)</a></h4>
+<div class="paragraph">
+<p>합성 데이터로 모든 PA를 통과했다면, 마지막 단계로 <strong>자신의 스마트폰 사진·영상</strong>에 각 Part의 모듈을 독립 프로젝트로 적용해 보십시오(공식 수강 과목의 과제와는 완전히 분리하여 진행).</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Part 1~2 전이</strong>: 직접 촬영한 벽면 포스터 두 장으로 호모그래피 추정 및 정면 보정(Rectification) 시도.</p>
+</li>
+<li>
+<p><strong>Part 3~4 전이</strong>: 스마트폰으로 찍은 복도 짧은 영상에서 KLT 특징점 추적, 또는 손전등 조명을 4방향으로 비춘 작은 물체 사진으로 법선 복원 시도 후 합성 데이터와 다른 실패 원인(노출 자동 보정, 감마, 그림자, 반사)을 기록.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_학습_대시보드_및_실험_로그_템플릿"><a class="anchor" href="#_학습_대시보드_및_실험_로그_템플릿"></a><a class="link" href="#_학습_대시보드_및_실험_로그_템플릿">5.3.3. 학습 대시보드 및 실험 로그 템플릿</a></h4>
+<div class="paragraph">
+<p>노트나 마크다운 파일에 아래 표를 복사해 매 세션 3분씩 기록하십시오.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 12.5%;">
+<col style="width: 12.5%;">
+<col style="width: 12.5%;">
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 12.5%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">날짜 / 장</th>
+<th class="tableblock halign-left valign-top">세션(분)</th>
+<th class="tableblock halign-left valign-top">인출·확신도(0~3)</th>
+<th class="tableblock halign-left valign-top">발생한 버그 &amp; 원인</th>
+<th class="tableblock halign-left valign-top">실험 가설 vs 실제 결과</th>
+<th class="tableblock halign-left valign-top">다음 복습일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">예: 3/10, 4장</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">50분(구현)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2/3</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>H[2,2]</code> 근처 발산 → 노름 정규화 추가</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">정규화 제거 시 오차 10배↑ 예측 → 실제 40배↑</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">D+1(3/11), D+7(3/17)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_컴퓨터_비전_실전_디버깅_체크리스트_top_10"><a class="anchor" href="#_컴퓨터_비전_실전_디버깅_체크리스트_top_10"></a><a class="link" href="#_컴퓨터_비전_실전_디버깅_체크리스트_top_10">5.4. 컴퓨터 비전 실전 디버깅 체크리스트 (Top 10)</a></h3>
 <div class="paragraph">
 <p>코드가 에러 없이 돌아가는데 결과가 엉뚱하게 나올 때(Silent Bug), 아래 10가지를 순서대로 점검하십시오.</p>
 </div>
@@ -13345,7 +13588,7 @@ Part B Verification PASSED!</pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock">9</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">신경망 손실(Loss)이 줄지 않거나 <code>NaN</code>으로 발산</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Softmax 오버플로, 역전파 부호 오류, 또는 PyTorch <code>optimizer.zero_grad()</code> 누락</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>x - x.max()</code> 안정화, 수치 그래디언트 검증(<code>rel_err &lt; 1e-6</code>), 배치 1개 과적합 테스트</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>x - x.max()</code> 안정화, 수치 그래디언트 검증(<code>rel_err &lt; 1e-5</code>), 배치 1개 과적합 테스트</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">10</p></td>
@@ -13421,7 +13664,7 @@ Part B Verification PASSED!</pre>
 </div>
 </div>
 <div class="sect2">
-<h3 id="_요약_및_자가_점검_15"><a class="anchor" href="#_요약_및_자가_점검_15"></a><a class="link" href="#_요약_및_자가_점검_15">5.4. 요약 및 자가 점검</a></h3>
+<h3 id="_요약_및_자가_점검_15"><a class="anchor" href="#_요약_및_자가_점검_15"></a><a class="link" href="#_요약_및_자가_점검_15">5.5. 요약 및 자가 점검</a></h3>
 <div class="ulist">
 <ul>
 <li>
