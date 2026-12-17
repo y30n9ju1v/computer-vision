@@ -1,5 +1,5 @@
 = 컴퓨터 비전 입문: CMU 16-385로 배우는 영상 처리, 3D 기하, 딥러닝, 물리 기반 비전
-BookOrchestra Authors
+y30n9ju1v <y30n9ju1v@gmail.com>
 :doctype: book
 :encoding: utf-8
 :lang: ko
